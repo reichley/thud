@@ -306,9 +306,7 @@ class TouchSpinner @JvmOverloads constructor(
                 else PaceConverter.formatPace(v.toInt()) + suffix
             }
             Format.DISTANCE -> {
-                val meters = v.toInt()
-                if (meters >= 1000) String.format("%.1f km%s", meters / 1000.0, suffix)
-                else String.format("%d m%s", meters, suffix)
+                PaceConverter.formatDistance(v.toInt()) + suffix
             }
         }
     }

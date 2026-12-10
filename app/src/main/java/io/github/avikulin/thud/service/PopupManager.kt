@@ -24,6 +24,7 @@ import android.widget.ScrollView
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.util.HeartRateZones
 import io.github.avikulin.thud.util.PaceConverter
+import io.github.avikulin.thud.util.Units
 import com.ifit.glassos.workout.WorkoutState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -122,11 +123,11 @@ class PopupManager(
         val adjustedMinKph = state.rawToAdjustedSpeed(treadmillMinKph, rawIncline)
         val adjustedMaxKph = state.rawToAdjustedSpeed(treadmillMaxKph, rawIncline)
 
-        // Generate ADJUSTED speeds at 0.5 kph steps
-        var adjustedSpeeds = ServiceStateHolder.generateSpeedValues(adjustedMinKph, adjustedMaxKph)
+        // Presets at 0.5 of the display unit (km/h or mph), stored here as adjusted km/h.
+        var adjustedSpeeds = Units.presetSpeedsKph(adjustedMinKph, adjustedMaxKph, 0.5)
         if (adjustedSpeeds.isEmpty()) {
             Log.w(TAG, "Pace popup: generated empty speeds from $adjustedMinKph-$adjustedMaxKph, using defaults")
-            adjustedSpeeds = ServiceStateHolder.generateSpeedValues(1.6, 20.0)
+            adjustedSpeeds = Units.presetSpeedsKph(1.6, 20.0, 0.5)
         }
 
         // Check if a structured workout is paused - add resume button as first item if so
@@ -150,9 +151,9 @@ class PopupManager(
         val buttonMargin = resources.getDimensionPixelSize(R.dimen.popup_button_margin)
         val buttonTextSize = resources.getDimension(R.dimen.text_popup_button) / TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 1f, resources.displayMetrics)
 
-        // Current adjusted speed rounded to nearest 0.5 for highlighting
+        // Highlight the preset nearest the current speed, in the display unit (0.5 km/h or 0.5 mph).
         val currentAdjustedKph = state.getDisplayAdjustedSpeed()
-        val roundedCurrentAdjustedKph = round(currentAdjustedKph * 2) / 2
+        val roundedDisplaySpeed = round(Units.toDisplaySpeed(currentAdjustedKph) * 2) / 2
 
         // Create popup container with dynamic grid size
         val container = GridLayout(service).apply {
@@ -205,11 +206,14 @@ class PopupManager(
         // Create buttons showing all adjusted speeds
         for (adjustedKph in adjustedSpeeds) {
             val paceStr = PaceConverter.formatPaceFromSpeed(adjustedKph)
-            val speedStr = if (adjustedKph == adjustedKph.toLong().toDouble()) {
-                "${adjustedKph.toLong()}"
+            val displaySpeed = Units.toDisplaySpeed(adjustedKph)
+            val speedNum = if (abs(displaySpeed - displaySpeed.toLong()) < 0.001) {
+                displaySpeed.toLong().toString()
             } else {
-                String.format(Locale.US, "%.1f", adjustedKph)
+                String.format(Locale.US, "%.1f", displaySpeed)
             }
+            // Metric keeps the previous "10km/h" label. Imperial is "6.0 mph".
+            val speedStr = if (Units.isImperial()) "$speedNum mph" else "${speedNum}km/h"
             // Create spannable with second line at 70% size
             val fullText = service.getString(R.string.pace_button_format, paceStr, speedStr)
             val newlineIndex = fullText.indexOf('\n')
@@ -229,7 +233,7 @@ class PopupManager(
                 typeface = CONDENSED_TYPEFACE
                 setTextColor(buttonTextColor)
                 setBackgroundColor(
-                    if (abs(roundedCurrentAdjustedKph - adjustedKph) < 0.01) buttonActiveColor else buttonInactiveColor
+                    if (abs(Units.toDisplaySpeed(adjustedKph) - roundedDisplaySpeed) < 0.01) buttonActiveColor else buttonInactiveColor
                 )
                 gravity = Gravity.CENTER
                 isClickable = true

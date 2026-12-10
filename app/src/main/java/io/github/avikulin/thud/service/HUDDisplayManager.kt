@@ -17,6 +17,7 @@ import io.github.avikulin.thud.util.HeartRateZones
 import io.github.avikulin.thud.util.PowerZones
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.util.PaceConverter
+import io.github.avikulin.thud.util.Units
 import com.ifit.glassos.workout.WorkoutState
 import java.util.Locale
 import kotlin.math.floor
@@ -63,6 +64,7 @@ class HUDDisplayManager(
     private var tvRawSpeed: TextView? = null
     private var tvTime: TextView? = null
     private var tvDistance: TextView? = null
+    private var tvDistanceUnit: TextView? = null
     private var tvHeartRate: TextView? = null
     private var tvHrLabel: TextView? = null
     private var tvHrSubtitle: TextView? = null
@@ -99,8 +101,8 @@ class HUDDisplayManager(
     private var lastSpeedKph: Double = 0.0
     private var lastInclinePercent: Double = Double.NaN
     private var lastHeartRateBpm: Double = Double.NaN
-    private var lastDistanceKm: Double = Double.NaN
-    private var lastElevationM: Double = Double.NaN
+    private var lastDistanceDisplay: Double = Double.NaN
+    private var lastClimbDisplay: Double = Double.NaN
 
     // Cached colors — initialized in showHud() to avoid repeated ContextCompat.getColor lookups
     private var colorTextPrimary = 0
@@ -178,6 +180,7 @@ class HUDDisplayManager(
             tvRawSpeed = topView?.findViewById(R.id.tvRawSpeed)
             tvTime = topView?.findViewById(R.id.tvTime)
             tvDistance = topView?.findViewById(R.id.tvDistance)
+            tvDistanceUnit = topView?.findViewById(R.id.tvDistanceUnit)
             tvHeartRate = topView?.findViewById(R.id.tvHeartRate)
             tvHrLabel = topView?.findViewById(R.id.tvHrLabel)
             tvHrSubtitle = topView?.findViewById(R.id.tvHrSubtitle)
@@ -271,6 +274,7 @@ class HUDDisplayManager(
             tvRawSpeed = null
             tvTime = null
             tvDistance = null
+            tvDistanceUnit = null
             tvHeartRate = null
             tvHrLabel = null
             tvHrSubtitle = null
@@ -308,18 +312,22 @@ class HUDDisplayManager(
         // Reset cached values so the full refresh always takes effect
         lastInclinePercent = Double.NaN
         lastHeartRateBpm = Double.NaN
-        lastDistanceKm = Double.NaN
-        lastElevationM = Double.NaN
+        lastDistanceDisplay = Double.NaN
+        lastClimbDisplay = Double.NaN
         lastSpeedKph = state.currentSpeedKph
         updatePaceDisplay()
-        tvRawSpeed?.text = "(${fmtOneDecimal(state.currentSpeedKph)} kph)"
+        tvRawSpeed?.text = formatRawSpeed(state.currentSpeedKph)
         tvIncline?.text = "${fmtOneDecimal(state.currentInclinePercent)}%"
         tvHeartRate?.text = if (state.currentHeartRateBpm > 0) state.currentHeartRateBpm.toInt().toString() else "--"
 
         val distance = getCalculatedDistance?.invoke() ?: 0.0
         val elevation = getCalculatedElevation?.invoke() ?: 0.0
-        tvDistance?.text = fmtTwoDecimal(distance)
-        tvClimb?.text = "${floor(elevation).toInt()}m"
+        val flooredDistance = Units.floorHudDistance(distance)
+        lastDistanceDisplay = flooredDistance
+        tvDistance?.text = fmtTwoDecimal(flooredDistance)
+        tvDistanceUnit?.text = Units.distanceUnitLabel()
+        lastClimbDisplay = climbDisplayValue(elevation)
+        tvClimb?.text = Units.formatClimb(elevation)
 
         // Update HR box background color based on current zone
         updateHrBoxColor(state.currentHeartRateBpm)
@@ -337,7 +345,7 @@ class HUDDisplayManager(
         lastSpeedKph = kph
         mainHandler.post {
             updatePaceDisplay()
-            tvRawSpeed?.text = "(${fmtOneDecimal(kph)} kph)"
+            tvRawSpeed?.text = formatRawSpeed(kph)
         }
     }
 
@@ -436,27 +444,33 @@ class HUDDisplayManager(
      * Update distance display.
      */
     fun updateDistance(distanceKm: Double) {
-        // Floor to 2 decimal places (never round up)
-        val floored = floor(distanceKm * 100) / 100
-        if (floored == lastDistanceKm) return
-        lastDistanceKm = floored
+        // Floor to 2 decimal places of the display unit (never round up)
+        val floored = Units.floorHudDistance(distanceKm)
+        if (floored == lastDistanceDisplay) return
+        lastDistanceDisplay = floored
         mainHandler.post {
             tvDistance?.text = fmtTwoDecimal(floored)
+            tvDistanceUnit?.text = Units.distanceUnitLabel()
         }
     }
 
     /**
-     * Update climb/elevation display.
+     * Update climb/elevation display. Meters, or feet when imperial is selected.
      */
     fun updateClimb(elevationM: Double) {
-        // Floor to whole meters (never round up)
-        val floored = floor(elevationM)
-        if (floored == lastElevationM) return
-        lastElevationM = floored
+        val display = climbDisplayValue(elevationM)
+        if (display == lastClimbDisplay) return
+        lastClimbDisplay = display
         mainHandler.post {
-            tvClimb?.text = "${floored.toInt()}m"
+            tvClimb?.text = Units.formatClimb(elevationM)
         }
     }
+
+    private fun formatRawSpeed(kph: Double): String =
+        "(${fmtOneDecimal(Units.toDisplaySpeed(kph))} ${Units.speedUnitLabel()})"
+
+    private fun climbDisplayValue(elevationM: Double): Double =
+        if (Units.isImperial()) floor(Units.metersToFeet(elevationM)) else floor(elevationM)
 
     /**
      * Update HR box background color based on heart rate zone.
@@ -519,7 +533,7 @@ class HUDDisplayManager(
                     Triple(
                         paceStr,
                         service.getString(R.string.metric_stryd_pace),
-                        "/km"
+                        Units.paceSuffix()
                     )
                 }
                 else -> Triple(

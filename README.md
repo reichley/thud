@@ -34,6 +34,7 @@ At times this was a frustrating experience, but overall I am absolutely blown aw
 - Current (adjusted) pace and raw treadmill speed
 - Distance and elapsed time
 - Elevation gain
+- **Units:** Settings → User → Units switches the whole HUD between Metric (km/h, km, min/km, meters) and Imperial (mph, miles, min/mile, feet). The default is Metric. GlassOS, saved workouts, and FIT files stay in metric; only the display and what you type are converted (1 mile = 1.609344 km, 1 foot = 0.3048 m). Incline stays a percent. Changing units does not move the belt.
 - Heart rate with zone coloring (supports multiple simultaneous Bluetooth HR sensors)
 - Calculated HR from RR intervals — for RR-capable HR sensors optionally computes heart rate directly from raw RR data as an independent, potentially more responsive alternative to the sensor's native BPM. Appears as a separate selectable sensor with configurable EMA smoothing, artifact filtering parameters. Parameters can be tuned retroactively during a paused run — changing settings replays all stored RR data through the filter with new parameters, instantly updating the chart
 - Real-time DFA alpha1 from RR intervals — tracks aerobic (>0.75) and anaerobic (<0.5) thresholds with zone-colored HUD box. Supports per-sensor DFA computation when multiple RR-capable HR sensors are connected.
@@ -98,7 +99,7 @@ Both modes display the calibration chart with R², N statistics, and the regress
 - Control treadmill speed, incline, belt, and workout navigation from BLE remote controls (camera shutters, media remotes)
 - Remotes pair with Android as HID keyboards — no special hardware required
 - Configurable key bindings per remote with learn-mode key detection
-- Adjustable increment values for speed (0.1–2.0 kph) and incline (0.5–5.0%)
+- Adjustable increment values for speed (0.1–2.0 of the selected speed unit) and incline (0.5–5.0%)
 - **Two modes** with a toggle button on the remote:
   - **Mode 1 (Take-over):** Remote keys control tHUD (speed, incline, belt, workout steps)
   - **Mode 2 (Pass-through):** Remote keys trigger Android actions (media play/pause, next/prev track, volume, mute, Back/Home/Recent Apps)

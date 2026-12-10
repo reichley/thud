@@ -28,6 +28,8 @@ import io.github.avikulin.thud.ui.components.ZoneSlider
 import io.github.avikulin.thud.ui.components.TouchSpinner
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.SpeedCalibrationManager
+import io.github.avikulin.thud.util.UnitSystem
+import io.github.avikulin.thud.util.Units
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -91,6 +93,7 @@ class SettingsManager(
         const val PREF_TREADMILL_INCLINE_STEP = "treadmill_incline_step"
 
         // User profile settings
+        const val PREF_UNIT_SYSTEM = "unit_system"
         const val PREF_USER_WEIGHT_KG = "user_weight_kg"
         const val PREF_USER_AGE = "user_age"
         const val PREF_USER_IS_MALE = "user_is_male"
@@ -322,6 +325,9 @@ class SettingsManager(
     private var buttonMale: Button? = null
     private var buttonFemale: Button? = null
     private var selectedIsMale: Boolean = true
+    private var buttonMetric: Button? = null
+    private var buttonImperial: Button? = null
+    private var draftUnitSystem: UnitSystem = UnitSystem.METRIC
 
     // Zones tab spinners
     private var spinnerLthr: TouchSpinner? = null
@@ -396,6 +402,7 @@ class SettingsManager(
      * Load settings from SharedPreferences into state holder.
      */
     fun loadSettings() {
+        Units.current = UnitSystem.fromPref(prefs.getString(PREF_UNIT_SYSTEM, null))
         state.paceCoefficient = prefs.getFloat(PREF_PACE_COEFFICIENT, DEFAULT_PACE_COEFFICIENT.toFloat()).toDouble()
         state.speedCalibrationB = prefs.getFloat(PREF_SPEED_CALIBRATION_B, 0f).toDouble()
         state.speedCalibrationAuto = prefs.getBoolean(PREF_SPEED_CALIBRATION_AUTO, false)
@@ -579,6 +586,8 @@ class SettingsManager(
             removeDialog()
             return
         }
+
+        draftUnitSystem = Units.current
 
         val resources = service.resources
 
@@ -885,6 +894,26 @@ class SettingsManager(
             // ===== Section: Personal =====
             addView(createSectionHeader(service.getString(R.string.settings_section_personal)))
 
+            val unitButtonRow = LinearLayout(service).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            buttonMetric = OverlayHelper.createStyledButton(
+                service,
+                service.getString(R.string.settings_units_metric)
+            ) {
+                selectUnitSystem(UnitSystem.METRIC)
+            }
+            unitButtonRow.addView(buttonMetric)
+            buttonImperial = OverlayHelper.createStyledButton(
+                service,
+                service.getString(R.string.settings_units_imperial)
+            ) {
+                selectUnitSystem(UnitSystem.IMPERIAL)
+            }
+            unitButtonRow.addView(buttonImperial)
+            addView(createSettingsRow(service.getString(R.string.settings_units_label), unitButtonRow))
+            updateUnitButtons()
+
             // Two-column layout for personal fields
             val columnsContainer = LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -946,11 +975,11 @@ class SettingsManager(
             rightColumn.addView(createSettingsRow(service.getString(R.string.settings_user_hr_rest_label), spinnerHrRest!!))
 
             spinnerThresholdPace = TouchSpinner(service).apply {
-                minValue = 180.0; maxValue = 600.0; step = 5.0
-                format = TouchSpinner.Format.PACE_MMSS; suffix = "/km"
-                value = PaceConverter.speedToPaceSeconds(state.thresholdPaceKph).toDouble()
+                step = 5.0
+                format = TouchSpinner.Format.PACE_MMSS
                 layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
             }
+            applyPaceSpinner(spinnerThresholdPace!!, state.thresholdPaceKph)
             rightColumn.addView(createSettingsRow(service.getString(R.string.settings_threshold_pace_label), spinnerThresholdPace!!))
 
             columnsContainer.addView(rightColumn)
@@ -989,6 +1018,123 @@ class SettingsManager(
         buttonFemale?.backgroundTintList = ContextCompat.getColorStateList(service,
             if (!isMale) R.color.spinner_button_pressed else R.color.button_secondary
         )
+    }
+
+    private fun updateUnitButtons() {
+        val metricSelected = draftUnitSystem == UnitSystem.METRIC
+        buttonMetric?.backgroundTintList = ContextCompat.getColorStateList(service,
+            if (metricSelected) R.color.spinner_button_pressed else R.color.button_secondary
+        )
+        buttonImperial?.backgroundTintList = ContextCompat.getColorStateList(service,
+            if (!metricSelected) R.color.spinner_button_pressed else R.color.button_secondary
+        )
+    }
+
+    /**
+     * Switch the draft unit system inside the open dialog. Re-expresses pace and
+     * speed spinners. Does not command the belt; that waits until Save, and Save
+     * only writes preferences.
+     */
+    private fun selectUnitSystem(system: UnitSystem) {
+        if (system == draftUnitSystem) return
+        val previous = draftUnitSystem
+        draftUnitSystem = system
+        updateUnitButtons()
+        reexpressUnitSpinners(previous)
+    }
+
+    private fun applyPaceSpinner(spinner: TouchSpinner, kph: Double) {
+        val seconds = Units.paceSecondsFromKph(kph, draftUnitSystem).toDouble().coerceAtLeast(1.0)
+        val fast = Units.paceSecondsFromKph(20.0, draftUnitSystem).toDouble()
+        val slow = Units.paceSecondsFromKph(6.0, draftUnitSystem).toDouble()
+        spinner.minValue = 1.0
+        spinner.maxValue = 100000.0
+        spinner.suffix = Units.paceSuffix(draftUnitSystem)
+        spinner.value = seconds
+        spinner.minValue = minOf(fast, seconds)
+        spinner.maxValue = maxOf(slow, seconds)
+        spinner.invalidate()
+    }
+
+    /**
+     * Speed-adjustment spinner. [kph] is canonical km/h. The control shows that
+     * delta in the draft unit and steps by [displayStep] of that unit (0.1 mph
+     * feels like 0.1 mph, not 0.06).
+     */
+    private fun applySpeedSpinner(
+        spinner: TouchSpinner,
+        kph: Double,
+        minKph: Double,
+        maxKph: Double,
+        displayStep: Double
+    ) {
+        val valueDisp = Units.toDisplaySpeed(kph, draftUnitSystem)
+        val minDisp = Units.toDisplaySpeed(minKph, draftUnitSystem)
+        val maxDisp = Units.toDisplaySpeed(maxKph, draftUnitSystem)
+        spinner.minValue = -1e9
+        spinner.maxValue = 1e9
+        spinner.step = displayStep
+        spinner.format = if (draftUnitSystem == UnitSystem.IMPERIAL) {
+            TouchSpinner.Format.DECIMAL_2
+        } else {
+            TouchSpinner.Format.DECIMAL
+        }
+        spinner.suffix = " ${Units.speedUnitLabel(draftUnitSystem)}"
+        spinner.value = valueDisp
+        spinner.minValue = minOf(minDisp, valueDisp)
+        spinner.maxValue = maxOf(maxDisp, valueDisp)
+        spinner.invalidate()
+    }
+
+    private fun reexpressUnitSpinners(from: UnitSystem) {
+        spinnerThresholdPace?.let { spinner ->
+            val shown = spinner.value.toInt()
+            val expected = Units.paceSecondsFromKph(state.thresholdPaceKph, from)
+            val kph = if (shown == expected) {
+                state.thresholdPaceKph
+            } else {
+                Units.kphFromPaceSeconds(shown, from)
+            }
+            applyPaceSpinner(spinner, kph)
+        }
+        reexpressSpeed(spinnerHrSpeedAdj, state.hrSpeedAdjustmentKph, from, 0.1, 1.0, 0.1)
+        reexpressSpeed(spinnerHrSpeedUrgentAdj, state.hrSpeedUrgentAdjustmentKph, from, 0.2, 2.0, 0.1)
+        reexpressSpeed(spinnerHrMaxSpeedAdj, state.hrMaxSpeedAdjustmentKph, from, 1.0, 5.0, 0.5)
+        reexpressSpeed(spinnerPowerSpeedAdj, state.powerSpeedAdjustmentKph, from, 0.1, 1.0, 0.1)
+        reexpressSpeed(spinnerPowerSpeedUrgentAdj, state.powerSpeedUrgentAdjustmentKph, from, 0.2, 2.0, 0.1)
+        reexpressSpeed(spinnerPowerMaxSpeedAdj, state.powerMaxSpeedAdjustmentKph, from, 1.0, 5.0, 0.5)
+    }
+
+    private fun reexpressSpeed(
+        spinner: TouchSpinner?,
+        canonicalKph: Double,
+        from: UnitSystem,
+        minKph: Double,
+        maxKph: Double,
+        displayStep: Double
+    ) {
+        if (spinner == null) return
+        val expected = Units.toDisplaySpeed(canonicalKph, from)
+        val kph = if (abs(spinner.value - expected) < 1e-6) {
+            canonicalKph
+        } else {
+            Units.displaySpeedToKph(spinner.value, from)
+        }
+        applySpeedSpinner(spinner, kph, minKph, maxKph, displayStep)
+    }
+
+    /**
+     * Read a speed spinner back to km/h. An untouched spinner round-trips to the
+     * stored km/h value, so saving after a unit toggle does not change the belt.
+     */
+    private fun savedSpeedKph(spinner: TouchSpinner?, originalKph: Double): Double {
+        if (spinner == null) return originalKph
+        val expected = Units.toDisplaySpeed(originalKph, draftUnitSystem)
+        return if (abs(spinner.value - expected) < 1e-6) {
+            originalKph
+        } else {
+            Units.displaySpeedToKph(spinner.value, draftUnitSystem)
+        }
     }
 
     /**
@@ -1300,6 +1446,7 @@ class SettingsManager(
             sb.append(String.format(Locale.US, "%s%.4f·x·sin(θ)", sign5, abs(c[5])))
             sb.append(r2Str)
             sb.append(nStr)
+            sb.append("  (km/h)")
             tvCalibrationEquation?.text = sb.toString()
         } else {
             val a = sliderSlopeA?.getValue() ?: state.paceCoefficient
@@ -1307,7 +1454,7 @@ class SettingsManager(
             val bSign = if (b >= 0) "+" else "−"
             val bAbs = abs(b)
             tvCalibrationEquation?.text = String.format(
-                Locale.US, "y = %.3fx %s %.2f%s%s", a, bSign, bAbs, r2Str, nStr
+                Locale.US, "y = %.3fx %s %.2f%s%s  (km/h)", a, bSign, bAbs, r2Str, nStr
             )
         }
     }
@@ -1883,32 +2030,20 @@ class SettingsManager(
         ))
 
         // 5. Speed Adjustment
-        spinnerHrSpeedAdj = TouchSpinner(service).apply {
-            minValue = 0.1; maxValue = 1.0; step = 0.1
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.hrSpeedAdjustmentKph
-        }
-        spinnerPowerSpeedAdj = TouchSpinner(service).apply {
-            minValue = 0.1; maxValue = 1.0; step = 0.1
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.powerSpeedAdjustmentKph
-        }
+        spinnerHrSpeedAdj = TouchSpinner(service)
+        applySpeedSpinner(spinnerHrSpeedAdj!!, state.hrSpeedAdjustmentKph, 0.1, 1.0, 0.1)
+        spinnerPowerSpeedAdj = TouchSpinner(service)
+        applySpeedSpinner(spinnerPowerSpeedAdj!!, state.powerSpeedAdjustmentKph, 0.1, 1.0, 0.1)
         content.addView(createDualRow(
             service.getString(R.string.settings_speed_adj), spinnerHrSpeedAdj!!,
             service.getString(R.string.settings_speed_adj), spinnerPowerSpeedAdj!!
         ))
 
         // 6. Speed Urgent Adjustment
-        spinnerHrSpeedUrgentAdj = TouchSpinner(service).apply {
-            minValue = 0.2; maxValue = 2.0; step = 0.1
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.hrSpeedUrgentAdjustmentKph
-        }
-        spinnerPowerSpeedUrgentAdj = TouchSpinner(service).apply {
-            minValue = 0.2; maxValue = 2.0; step = 0.1
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.powerSpeedUrgentAdjustmentKph
-        }
+        spinnerHrSpeedUrgentAdj = TouchSpinner(service)
+        applySpeedSpinner(spinnerHrSpeedUrgentAdj!!, state.hrSpeedUrgentAdjustmentKph, 0.2, 2.0, 0.1)
+        spinnerPowerSpeedUrgentAdj = TouchSpinner(service)
+        applySpeedSpinner(spinnerPowerSpeedUrgentAdj!!, state.powerSpeedUrgentAdjustmentKph, 0.2, 2.0, 0.1)
         content.addView(createDualRow(
             service.getString(R.string.settings_speed_urgent), spinnerHrSpeedUrgentAdj!!,
             service.getString(R.string.settings_speed_urgent), spinnerPowerSpeedUrgentAdj!!
@@ -1965,16 +2100,10 @@ class SettingsManager(
         ))
 
         // 10. Max Speed Adjustment
-        spinnerHrMaxSpeedAdj = TouchSpinner(service).apply {
-            minValue = 1.0; maxValue = 5.0; step = 0.5
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.hrMaxSpeedAdjustmentKph
-        }
-        spinnerPowerMaxSpeedAdj = TouchSpinner(service).apply {
-            minValue = 1.0; maxValue = 5.0; step = 0.5
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.powerMaxSpeedAdjustmentKph
-        }
+        spinnerHrMaxSpeedAdj = TouchSpinner(service)
+        applySpeedSpinner(spinnerHrMaxSpeedAdj!!, state.hrMaxSpeedAdjustmentKph, 1.0, 5.0, 0.5)
+        spinnerPowerMaxSpeedAdj = TouchSpinner(service)
+        applySpeedSpinner(spinnerPowerMaxSpeedAdj!!, state.powerMaxSpeedAdjustmentKph, 1.0, 5.0, 0.5)
         content.addView(createDualRow(
             service.getString(R.string.settings_max_speed_adj), spinnerHrMaxSpeedAdj!!,
             service.getString(R.string.settings_max_speed_adj), spinnerPowerMaxSpeedAdj!!
@@ -2637,9 +2766,12 @@ class SettingsManager(
         spinnerHrRest?.let { state.userHrRest = it.value.toInt() }
         spinnerThresholdPace?.let {
             val paceSeconds = it.value.toInt()
-            val kph = PaceConverter.paceSecondsToSpeed(paceSeconds)
-            Log.d(TAG, "Saving thresholdPace: spinner=${it.value} paceSeconds=$paceSeconds → kph=$kph")
-            state.thresholdPaceKph = kph
+            val expected = Units.paceSecondsFromKph(state.thresholdPaceKph, draftUnitSystem)
+            if (paceSeconds != expected) {
+                val kph = Units.kphFromPaceSeconds(paceSeconds, draftUnitSystem)
+                Log.d(TAG, "Saving thresholdPace: spinner=${it.value} paceSeconds=$paceSeconds → kph=$kph")
+                state.thresholdPaceKph = kph
+            }
         }
 
         // Save LTHR and FTP from Zones tab
@@ -2671,12 +2803,12 @@ class SettingsManager(
         spinnerHrTrendThreshold?.let { state.hrTrendThreshold = it.value }
         spinnerHrSettlingTime?.let { state.hrSettlingTimeSeconds = it.value.toInt() }
         spinnerHrAdjCooldown?.let { state.hrMinTimeBetweenAdjSeconds = it.value.toInt() }
-        spinnerHrSpeedAdj?.let { state.hrSpeedAdjustmentKph = it.value }
-        spinnerHrSpeedUrgentAdj?.let { state.hrSpeedUrgentAdjustmentKph = it.value }
+        state.hrSpeedAdjustmentKph = savedSpeedKph(spinnerHrSpeedAdj, state.hrSpeedAdjustmentKph)
+        state.hrSpeedUrgentAdjustmentKph = savedSpeedKph(spinnerHrSpeedUrgentAdj, state.hrSpeedUrgentAdjustmentKph)
         spinnerHrInclineAdj?.let { state.hrInclineAdjustmentPercent = it.value }
         spinnerHrInclineUrgentAdj?.let { state.hrInclineUrgentAdjustmentPercent = it.value }
         spinnerHrUrgentThreshold?.let { state.hrUrgentAboveThresholdBpm = it.value.toInt() }
-        spinnerHrMaxSpeedAdj?.let { state.hrMaxSpeedAdjustmentKph = it.value }
+        state.hrMaxSpeedAdjustmentKph = savedSpeedKph(spinnerHrMaxSpeedAdj, state.hrMaxSpeedAdjustmentKph)
         spinnerHrMaxInclineAdj?.let { state.hrMaxInclineAdjustmentPercent = it.value }
 
         // Save Power auto-adjust parameters from spinners
@@ -2684,12 +2816,12 @@ class SettingsManager(
         spinnerPowerTrendThreshold?.let { state.powerTrendThreshold = it.value }
         spinnerPowerSettlingTime?.let { state.powerSettlingTimeSeconds = it.value.toInt() }
         spinnerPowerAdjCooldown?.let { state.powerMinTimeBetweenAdjSeconds = it.value.toInt() }
-        spinnerPowerSpeedAdj?.let { state.powerSpeedAdjustmentKph = it.value }
-        spinnerPowerSpeedUrgentAdj?.let { state.powerSpeedUrgentAdjustmentKph = it.value }
+        state.powerSpeedAdjustmentKph = savedSpeedKph(spinnerPowerSpeedAdj, state.powerSpeedAdjustmentKph)
+        state.powerSpeedUrgentAdjustmentKph = savedSpeedKph(spinnerPowerSpeedUrgentAdj, state.powerSpeedUrgentAdjustmentKph)
         spinnerPowerInclineAdj?.let { state.powerInclineAdjustmentPercent = it.value }
         spinnerPowerInclineUrgentAdj?.let { state.powerInclineUrgentAdjustmentPercent = it.value }
         spinnerPowerUrgentThreshold?.let { state.powerUrgentAboveThresholdWatts = it.value.toInt() }
-        spinnerPowerMaxSpeedAdj?.let { state.powerMaxSpeedAdjustmentKph = it.value }
+        state.powerMaxSpeedAdjustmentKph = savedSpeedKph(spinnerPowerMaxSpeedAdj, state.powerMaxSpeedAdjustmentKph)
         spinnerPowerMaxInclineAdj?.let { state.powerMaxInclineAdjustmentPercent = it.value }
 
         // Save FIT Stryd speed setting
@@ -2727,7 +2859,11 @@ class SettingsManager(
         state.ftmsBleDeviceName = editFtmsBleDeviceName?.text?.toString() ?: ""
         state.ftmsDirConDeviceName = editFtmsDirConDeviceName?.text?.toString() ?: ""
 
+        // Apply the draft unit system only when saving. This does not command the belt.
+        Units.current = draftUnitSystem
+
         prefs.edit {
+            putString(PREF_UNIT_SYSTEM, draftUnitSystem.toPref())
             putFloat(PREF_PACE_COEFFICIENT, state.paceCoefficient.toFloat())
             putFloat(PREF_SPEED_CALIBRATION_B, state.speedCalibrationB.toFloat())
             putBoolean(PREF_SPEED_CALIBRATION_AUTO, state.speedCalibrationAuto)
@@ -2882,6 +3018,8 @@ class SettingsManager(
         spinnerThresholdPace = null
         buttonMale = null
         buttonFemale = null
+        buttonMetric = null
+        buttonImperial = null
 
         // Clean up zones tab controls
         spinnerLthr = null

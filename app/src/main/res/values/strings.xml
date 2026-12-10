@@ -95,6 +95,9 @@
     <string name="settings_sex_female">Female</string>
     <string name="settings_user_hr_rest_label">Resting HR</string>
     <string name="settings_threshold_pace_label">LT-Pace</string>
+    <string name="settings_units_label">Units</string>
+    <string name="settings_units_metric">Metric</string>
+    <string name="settings_units_imperial">Imperial</string>
     <string name="unit_kg">kg</string>
 
     <string name="unit_seconds">s</string>
@@ -113,7 +116,7 @@
     <string name="btn_close">X</string>
 
     <!-- Popup Buttons -->
-    <string name="pace_button_format">%1$s\n%2$skm/h</string>
+    <string name="pace_button_format">%1$s\n%2$s</string>
     <string name="incline_button_positive_format">+%1$d%%</string>
     <string name="incline_button_format">%1$d%%</string>
 
@@ -133,7 +136,7 @@
     <string name="unit_grade">grade</string>
     <string name="unit_km">km</string>
     <string name="default_pace">--:--</string>
-    <string name="default_raw_speed">(0.0 kph)</string>
+    <string name="default_raw_speed">(0.0 km/h)</string>
     <string name="default_incline">0.0%</string>
     <string name="default_time">0:00</string>
     <string name="default_distance">0.00</string>

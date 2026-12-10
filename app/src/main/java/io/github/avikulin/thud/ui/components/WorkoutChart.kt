@@ -19,6 +19,7 @@ import io.github.avikulin.thud.domain.model.DurationType
 import io.github.avikulin.thud.domain.model.StepType
 import io.github.avikulin.thud.util.HeartRateZones
 import io.github.avikulin.thud.util.PaceConverter
+import io.github.avikulin.thud.util.Units
 import io.github.avikulin.thud.util.PowerZones
 import io.github.avikulin.thud.util.StepBoundaryParser
 import io.github.avikulin.thud.util.StepTimeBoundary
@@ -1895,16 +1896,31 @@ class WorkoutChart @JvmOverloads constructor(
             axisLabelPaint.textAlign = Paint.Align.RIGHT
             val speedLabelX = leftAxisWidth * 0.45f
 
-            // Generate speed labels at integer values within independent speed scale
-            val speedRange = speedMaxKph - speedMinKph
-            val speedStepInt = max(1, (speedRange / 4).toInt())
-            var speed = (ceil(speedMinKph / speedStepInt) * speedStepInt).toInt()
-            while (speed <= speedMaxKph.toInt()) {
-                val y = speedToY(speed.toDouble())
-                canvas.drawText("$speed", speedLabelX, y + axisLabelSize / 3, axisLabelPaint)
-                // Tick mark extending left from chart edge
-                canvas.drawLine(chartLeft - tickLength, y, chartLeft, y, axisLabelPaint)
-                speed += speedStepInt
+            // Integer ticks in the active speed unit. The scale itself stays in km/h.
+            if (Units.isImperial()) {
+                val minMph = Units.kphToMph(speedMinKph)
+                val maxMph = Units.kphToMph(speedMaxKph)
+                val speedStepInt = max(1, ((maxMph - minMph) / 4.0).toInt())
+                var mph = (ceil(minMph / speedStepInt) * speedStepInt).toInt()
+                while (mph <= floor(maxMph).toInt()) {
+                    val kph = Units.mphToKph(mph.toDouble())
+                    if (kph >= speedMinKph && kph <= speedMaxKph) {
+                        val y = speedToY(kph)
+                        canvas.drawText("$mph", speedLabelX, y + axisLabelSize / 3, axisLabelPaint)
+                        canvas.drawLine(chartLeft - tickLength, y, chartLeft, y, axisLabelPaint)
+                    }
+                    mph += speedStepInt
+                }
+            } else {
+                val speedRange = speedMaxKph - speedMinKph
+                val speedStepInt = max(1, (speedRange / 4).toInt())
+                var speed = (ceil(speedMinKph / speedStepInt) * speedStepInt).toInt()
+                while (speed <= speedMaxKph.toInt()) {
+                    val y = speedToY(speed.toDouble())
+                    canvas.drawText("$speed", speedLabelX, y + axisLabelSize / 3, axisLabelPaint)
+                    canvas.drawLine(chartLeft - tickLength, y, chartLeft, y, axisLabelPaint)
+                    speed += speedStepInt
+                }
             }
 
             // Axis title for speed
@@ -1912,7 +1928,7 @@ class WorkoutChart @JvmOverloads constructor(
             axisTitlePaint.textAlign = Paint.Align.CENTER
             axisTitlePaint.color = speedColor
             canvas.withRotation(-90f, titleX, height / 2f) {
-                drawText(resources.getString(R.string.chart_axis_speed), titleX, height / 2f, axisTitlePaint)
+                drawText(Units.speedUnitLabel(), titleX, height / 2f, axisTitlePaint)
             }
         }
 

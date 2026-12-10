@@ -1,10 +1,11 @@
 package io.github.avikulin.thud.util
 
 /**
- * Converts between pace (min:sec per km) and speed (kph).
- * UI displays pace for runner convenience, database stores speed for calculations.
+ * Pace and distance formatting for the UI.
+ * Database and calculations stay in km/h and meters. Display pace is min/km or
+ * min/mile depending on [Units.current]. Conversion lives in [Units].
  *
- * Examples:
+ * Examples (metric):
  *   5:00 /km = 12.0 kph
  *   6:00 /km = 10.0 kph
  *   7:30 /km = 8.0 kph
@@ -12,45 +13,27 @@ package io.github.avikulin.thud.util
 object PaceConverter {
 
     /**
-     * Convert speed (kph) to pace in total seconds per km.
-     * @param speedKph Speed in kilometers per hour
-     * @return Pace in seconds per kilometer
+     * Convert speed (kph) to pace in total seconds per the active distance unit
+     * (per km, or per mile when imperial is selected).
      */
-    fun speedToPaceSeconds(speedKph: Double): Int {
-        if (speedKph <= 0) return 0
-        return kotlin.math.round(3600.0 / speedKph).toInt()  // 60 min * 60 sec / kph
-    }
+    fun speedToPaceSeconds(speedKph: Double): Int = Units.paceSecondsFromKph(speedKph)
 
     /**
-     * Convert pace (seconds per km) to speed (kph).
-     * @param paceSeconds Pace in seconds per kilometer
-     * @return Speed in kilometers per hour
+     * Convert pace (seconds per km, or per mile when imperial) to speed (kph).
      */
-    fun paceSecondsToSpeed(paceSeconds: Int): Double {
-        if (paceSeconds <= 0) return 0.0
-        return 3600.0 / paceSeconds
-    }
+    fun paceSecondsToSpeed(paceSeconds: Int): Double = Units.kphFromPaceSeconds(paceSeconds)
 
     /**
      * Format pace seconds as "M:SS" string.
-     * @param paceSeconds Pace in seconds per kilometer
      * @return Formatted string like "5:30"
      */
-    fun formatPace(paceSeconds: Int): String {
-        val minutes = paceSeconds / 60
-        val seconds = paceSeconds % 60
-        return "$minutes:${seconds.toString().padStart(2, '0')}"
-    }
+    fun formatPace(paceSeconds: Int): String = Units.formatPace(paceSeconds)
 
     /**
-     * Format speed (kph) as pace string "M:SS" without suffix.
-     * @param speedKph Speed in kilometers per hour
+     * Format speed (kph) as pace string "M:SS" without suffix, in the active unit system.
      * @return Formatted string like "5:30" or "--:--" if speed is zero
      */
-    fun formatPaceFromSpeed(speedKph: Double): String {
-        if (speedKph <= 0) return "--:--"
-        return formatPace(speedToPaceSeconds(speedKph))
-    }
+    fun formatPaceFromSpeed(speedKph: Double): String = Units.formatPaceFromSpeed(speedKph)
 
     /**
      * Format duration in seconds as "M:SS" or "H:MM:SS".
@@ -70,18 +53,10 @@ object PaceConverter {
     }
 
     /**
-     * Format distance in meters as a human-readable string.
-     * @param distanceMeters Distance in meters
-     * @return Formatted string like "1.5 km" or "800 m"
+     * Format distance in meters for the active unit system.
+     * Metric: "1.5 km" or "800 m". Imperial: "0.93 mi".
      */
-    fun formatDistance(distanceMeters: Int): String {
-        return if (distanceMeters >= 1000) {
-            val km = distanceMeters / 1000.0
-            "%.1f km".format(km)
-        } else {
-            "$distanceMeters m"
-        }
-    }
+    fun formatDistance(distanceMeters: Int): String = Units.formatDistance(distanceMeters)
 
     // ==================== Incline Conversion ====================
 

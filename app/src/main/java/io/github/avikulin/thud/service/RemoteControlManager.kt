@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import io.github.avikulin.thud.R
+import io.github.avikulin.thud.util.Units
 import io.github.avikulin.thud.domain.model.AndroidAction
 import io.github.avikulin.thud.domain.model.RemoteAction
 import kotlinx.coroutines.CoroutineScope
@@ -31,8 +32,10 @@ class RemoteControlManager(
 
     companion object {
         private const val TAG = "RemoteControlManager"
-        private const val DEFAULT_SPEED_INCREMENT = 0.1
         private const val DEFAULT_INCLINE_INCREMENT = 0.5
+
+        /** 0.1 of the active speed unit, as km/h (0.1 km/h, or 0.1 mph). */
+        private fun defaultSpeedIncrementKph(): Double = Units.displayStepToKph(0.1)
     }
 
     interface Listener {
@@ -105,8 +108,8 @@ class RemoteControlManager(
         Log.d(TAG, "Action: ${binding.action}, value: ${binding.value}")
 
         when (binding.action) {
-            RemoteAction.SPEED_UP -> adjustSpeed(binding.value ?: DEFAULT_SPEED_INCREMENT)
-            RemoteAction.SPEED_DOWN -> adjustSpeed(-(binding.value ?: DEFAULT_SPEED_INCREMENT))
+            RemoteAction.SPEED_UP -> adjustSpeed(binding.value ?: defaultSpeedIncrementKph())
+            RemoteAction.SPEED_DOWN -> adjustSpeed(-(binding.value ?: defaultSpeedIncrementKph()))
             RemoteAction.INCLINE_UP -> adjustIncline(binding.value ?: DEFAULT_INCLINE_INCREMENT)
             RemoteAction.INCLINE_DOWN -> adjustIncline(-(binding.value ?: DEFAULT_INCLINE_INCREMENT))
             RemoteAction.BELT_START_PAUSE -> toggleBelt()

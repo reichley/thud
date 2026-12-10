@@ -21,6 +21,7 @@ import io.github.avikulin.thud.domain.model.DurationType
 import io.github.avikulin.thud.domain.model.EarlyEndCondition
 import io.github.avikulin.thud.domain.model.StepType
 import io.github.avikulin.thud.util.PaceConverter
+import io.github.avikulin.thud.util.Units
 
 /**
  * Custom view that displays workout execution state on the left side of the screen.
@@ -616,7 +617,7 @@ class WorkoutPanelView(context: Context) : View(context) {
         yOffset += titleTextSize + stepItemMargin
 
         // Pace and incline
-        val paceText = PaceConverter.formatPaceFromSpeed(step.paceTargetKph)
+        val paceText = PaceConverter.formatPaceFromSpeed(step.paceTargetKph) + Units.paceSuffix()
         val inclineText = context.getString(R.string.workout_panel_incline_detail, step.inclineTargetPercent)
         stepDetailPaint.color = textLabel
         canvas.drawText(
@@ -856,7 +857,7 @@ class WorkoutPanelView(context: Context) : View(context) {
                 step.durationSeconds?.let { PaceConverter.formatDuration(it) } ?: "--:--"
             }
             DurationType.DISTANCE -> {
-                step.durationMeters?.let { PaceConverter.formatDistance(it) } ?: "-- m"
+                step.durationMeters?.let { PaceConverter.formatDistance(it) } ?: Units.missingDistance()
             }
         }
     }
@@ -885,7 +886,7 @@ class WorkoutPanelView(context: Context) : View(context) {
             }
             DurationType.DISTANCE -> {
                 val elapsed = PaceConverter.formatDistance(stepDistanceMeters.toInt())
-                val total = step.durationMeters?.let { PaceConverter.formatDistance(it) } ?: "-- m"
+                val total = step.durationMeters?.let { PaceConverter.formatDistance(it) } ?: Units.missingDistance()
                 "$elapsed / $total"
             }
         }

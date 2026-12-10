@@ -145,6 +145,11 @@ class WorkoutPanelManager(
         workoutPanelView?.updateState(executionState)
     }
 
+    /** Redraw pace and distance labels after the unit system changes. */
+    fun invalidatePanel() {
+        workoutPanelView?.post { workoutPanelView?.invalidate() }
+    }
+
     /**
      * Start periodic panel refresh.
      */
