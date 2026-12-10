@@ -26,6 +26,7 @@ import io.github.avikulin.thud.domain.model.StepType
 import io.github.avikulin.thud.ui.components.DualKnobZoneSlider
 import io.github.avikulin.thud.ui.components.TouchSpinner
 import io.github.avikulin.thud.util.PaceConverter
+import io.github.avikulin.thud.util.Units
 
 /**
  * Adapter for inline step editing in the workout editor.
@@ -556,6 +557,23 @@ class InlineStepAdapter(
             }
         }
 
+        /**
+         * Show a stored km/h target as min/km or min/mile, and keep the spinner
+         * inside the treadmill's pace range for the active unit system.
+         */
+        private fun bindPaceSpinner(spinner: TouchSpinner?, kph: Double) {
+            val speed = if (kph > 0.0) kph else 6.0
+            val seconds = PaceConverter.speedToPaceSeconds(speed).toDouble()
+            spinner?.let {
+                it.suffix = Units.paceSuffix()
+                it.minValue = 1.0
+                it.maxValue = 100000.0
+                it.value = seconds
+                it.minValue = treadmillMinPaceSeconds.toDouble()
+                it.maxValue = treadmillMaxPaceSeconds.toDouble()
+            }
+        }
+
         private fun createTouchSpinners() {
             // Pace spinner (mm:ss/km format, stored as seconds per km)
             // Bounds from treadmill capabilities
@@ -564,13 +582,13 @@ class InlineStepAdapter(
                 minValue = treadmillMinPaceSeconds.toDouble()
                 maxValue = treadmillMaxPaceSeconds.toDouble()
                 step = 1.0         // 1 second base increment
-                suffix = "/km"
+                suffix = Units.paceSuffix()
             }
             paceSpinner?.onValueChanged = onValueChanged@{ paceSeconds ->
                 if (!isBinding && currentPosition >= 0) {
                     isUserDragging = true
                     val step = currentStep ?: return@onValueChanged
-                    // Convert seconds per km to kph for storage
+                    // Seconds per km or per mile, stored as km/h
                     val kph = PaceConverter.paceSecondsToSpeed(paceSeconds.toInt())
                     if (kph != step.paceTargetKph) {
                         currentStep = step.copy(paceTargetKph = kph)
@@ -593,7 +611,7 @@ class InlineStepAdapter(
                 minValue = treadmillMinPaceSeconds.toDouble()
                 maxValue = treadmillMaxPaceSeconds.toDouble()
                 step = 1.0
-                suffix = "/km"
+                suffix = Units.paceSuffix()
             }
             paceEndSpinner?.onValueChanged = onValueChanged@{ paceSeconds ->
                 if (!isBinding && currentPosition >= 0) {
@@ -813,9 +831,7 @@ class InlineStepAdapter(
 
             // Skip spinner value updates if user is actively dragging
             if (!skipSpinnerUpdates) {
-                // Pace spinner (convert kph to seconds per km)
-                val paceSeconds = if (step.paceTargetKph > 0) 3600.0 / step.paceTargetKph else 600.0
-                paceSpinner?.value = paceSeconds
+                bindPaceSpinner(paceSpinner, step.paceTargetKph)
 
                 // Incline spinner
                 inclineSpinner?.value = step.inclineTargetPercent
@@ -829,13 +845,8 @@ class InlineStepAdapter(
             paceEndSpinner?.isEnabled = hasProgression
             paceEndSpinner?.alpha = if (hasProgression) 1.0f else 0.4f
             if (!skipSpinnerUpdates) {
-                val endPaceSeconds = if (hasProgression && step.paceEndTargetKph!! > 0) {
-                    3600.0 / step.paceEndTargetKph
-                } else {
-                    // When disabled, show same pace as start
-                    if (step.paceTargetKph > 0) 3600.0 / step.paceTargetKph else 600.0
-                }
-                paceEndSpinner?.value = endPaceSeconds
+                val endKph = if (hasProgression) step.paceEndTargetKph ?: 0.0 else step.paceTargetKph
+                bindPaceSpinner(paceEndSpinner, endKph)
             }
 
             // Duration type spinner
@@ -852,6 +863,8 @@ class InlineStepAdapter(
                     durationSpinner?.format = TouchSpinner.Format.TIME_MMSS
                     durationSpinner?.minValue = 10.0    // 10 seconds minimum
                     durationSpinner?.maxValue = 7200.0  // 2 hours max
+                    durationSpinner?.step = 5.0
+                    durationSpinner?.maxStepMultiplier = 12.0
                     if (!skipSpinnerUpdates) {
                         durationSpinner?.value = (step.durationSeconds ?: 60).toDouble()
                     }
@@ -861,6 +874,14 @@ class InlineStepAdapter(
                     durationSpinner?.format = TouchSpinner.Format.DISTANCE
                     durationSpinner?.minValue = 30.0    // 30m minimum
                     durationSpinner?.maxValue = 50000.0 // 50km max
+                    if (Units.isImperial()) {
+                        // 0.01 mile per tick. The spinner value stays in meters.
+                        durationSpinner?.step = Units.milesToMeters(0.01)
+                        durationSpinner?.maxStepMultiplier = 25.0
+                    } else {
+                        durationSpinner?.step = 5.0
+                        durationSpinner?.maxStepMultiplier = 12.0
+                    }
                     if (!skipSpinnerUpdates) {
                         durationSpinner?.value = (step.durationMeters ?: 1000).toDouble()
                     }

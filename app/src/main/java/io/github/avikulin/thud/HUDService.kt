@@ -2497,6 +2497,10 @@ class HUDService : Service(),
     // ==================== SettingsManager.Listener ====================
 
     override fun onSettingsSaved() {
+        hudDisplayManager.refreshHudDisplay()
+        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected)
+        chartManager.invalidateChart()
+        workoutPanelManager.invalidatePanel()
         chartManager.updateHRZones()
         chartManager.updatePowerZones()
         chartManager.updateThresholds()

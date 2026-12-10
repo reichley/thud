@@ -203,6 +203,7 @@
                 style="@style/HudText.Value" />
 
             <TextView
+                android:id="@+id/tvDistanceUnit"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/unit_km"

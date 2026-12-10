@@ -22,6 +22,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.util.PaceConverter
+import io.github.avikulin.thud.util.Units
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.*
@@ -956,7 +957,7 @@ class StrydManager(
                 val paceStr = if (state.currentStrydSpeedKph > 0) {
                     io.github.avikulin.thud.util.PaceConverter.formatPaceFromSpeed(state.currentStrydSpeedKph)
                 } else "--"
-                Pair(paceStr, "/km")
+                Pair(paceStr, Units.paceSuffix())
             }
             else -> Pair("--", "")
         }

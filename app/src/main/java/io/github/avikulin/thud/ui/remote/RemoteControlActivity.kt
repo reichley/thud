@@ -29,6 +29,8 @@ import io.github.avikulin.thud.service.RemoteControlManager.ActionBinding
 import io.github.avikulin.thud.service.RemoteControlManager.AndroidActionBinding
 import io.github.avikulin.thud.service.RemoteControlManager.RemoteConfig
 import io.github.avikulin.thud.service.SettingsManager
+import io.github.avikulin.thud.util.UnitSystem
+import io.github.avikulin.thud.util.Units
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -69,9 +71,11 @@ class RemoteControlActivity : AppCompatActivity() {
     /** In-memory config loaded from SharedPreferences. */
     private var remoteConfigs: MutableList<RemoteConfig> = mutableListOf()
     private var selectedIndex: Int = -1
+    private var appliedUnitSystem: UnitSystem = UnitSystem.METRIC
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appliedUnitSystem = loadUnitSystem()
         setContentView(R.layout.activity_remote_control)
 
         rvRemoteList = findViewById(R.id.rvRemoteList)
@@ -100,6 +104,18 @@ class RemoteControlActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         HUDService.notifyActivityForeground(this)
+        val loaded = loadUnitSystem()
+        if (loaded != appliedUnitSystem && ::thudBindingAdapter.isInitialized) {
+            appliedUnitSystem = loaded
+            thudBindingAdapter.notifyDataSetChanged()
+        }
+    }
+
+    private fun loadUnitSystem(): UnitSystem {
+        val prefs = getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val loaded = UnitSystem.fromPref(prefs.getString(SettingsManager.PREF_UNIT_SYSTEM, null))
+        Units.current = loaded
+        return loaded
     }
 
     override fun onPause() {
@@ -419,7 +435,8 @@ class RemoteControlActivity : AppCompatActivity() {
             binding.keyLabel = keyLabel
         } else {
             val defaultValue = when (action) {
-                RemoteAction.SPEED_UP, RemoteAction.SPEED_DOWN -> 0.5
+                // 0.5 of the active speed unit, stored as km/h. Metric stays 0.5 km/h.
+                RemoteAction.SPEED_UP, RemoteAction.SPEED_DOWN -> Units.displaySpeedToKph(0.5)
                 RemoteAction.INCLINE_UP, RemoteAction.INCLINE_DOWN -> 0.5
                 else -> null
             }

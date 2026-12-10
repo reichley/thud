@@ -287,10 +287,10 @@ class SpeedCalibrationChart(context: Context) : View(context) {
         }
 
         // Axis labels
-        canvas.drawText("Treadmill (kph)", (plotLeft + plotRight) / 2, height.toFloat() - 2f, labelTextPaint)
+        canvas.drawText("Treadmill (km/h)", (plotLeft + plotRight) / 2, height.toFloat() - 2f, labelTextPaint)
         canvas.save()
         canvas.rotate(-90f, labelTextPaint.textSize, (plotTop + plotBottom) / 2)
-        canvas.drawText("Stryd (kph)", labelTextPaint.textSize, (plotTop + plotBottom) / 2, labelTextPaint)
+        canvas.drawText("Stryd (km/h)", labelTextPaint.textSize, (plotTop + plotBottom) / 2, labelTextPaint)
         canvas.restore()
     }
 

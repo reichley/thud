@@ -473,6 +473,11 @@ class ChartManager(
         chartView?.setData(workoutRecorder.getWorkoutData())
     }
 
+    /** Redraw axis labels after the unit system changes. Does not send a speed. */
+    fun invalidateChart() {
+        chartUpdateHandler.post { chartView?.invalidate() }
+    }
+
     /**
      * Clear chart paths and feed fresh data, forcing a full rebuild.
      * Use after data point values change retroactively (e.g., HR sensor rebinding).

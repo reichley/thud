@@ -31,6 +31,8 @@ import io.github.avikulin.thud.domain.model.StepType
 import io.github.avikulin.thud.service.SettingsManager
 import io.github.avikulin.thud.ui.components.WorkoutChart
 import io.github.avikulin.thud.util.PaceConverter
+import io.github.avikulin.thud.util.UnitSystem
+import io.github.avikulin.thud.util.Units
 import kotlinx.coroutines.launch
 
 /**
@@ -88,6 +90,7 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
     private var treadmillMinIncline = SettingsManager.DEFAULT_TREADMILL_MIN_INCLINE
     private var treadmillMaxIncline = SettingsManager.DEFAULT_TREADMILL_MAX_INCLINE
     private var treadmillInclineStep = SettingsManager.DEFAULT_TREADMILL_INCLINE_STEP
+    private var appliedUnitSystem = UnitSystem.METRIC
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,6 +111,8 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
 
     private fun loadSettings() {
         val prefs = getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        appliedUnitSystem = UnitSystem.fromPref(prefs.getString(SettingsManager.PREF_UNIT_SYSTEM, null))
+        Units.current = appliedUnitSystem
         // Load LTHR and zone percentages from settings
         userLthrBpm = prefs.getInt(SettingsManager.PREF_USER_LTHR_BPM, SettingsManager.DEFAULT_USER_LTHR_BPM)
         userFtpWatts = prefs.getInt(SettingsManager.PREF_USER_FTP_WATTS, SettingsManager.DEFAULT_USER_FTP_WATTS)
@@ -466,6 +471,37 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
         super.onResume()
         viewModel.refreshSystemWorkoutSummaries()
         HUDService.notifyActivityForeground(this)
+        syncUnitSystem()
+    }
+
+    /**
+     * Re-read the unit setting and redraw pace, distance, and the preview chart.
+     * Stored steps stay in km/h and meters.
+     */
+    private fun syncUnitSystem() {
+        if (!::stepAdapter.isInitialized || !::tvStats.isInitialized) return
+        val prefs = getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val loaded = UnitSystem.fromPref(prefs.getString(SettingsManager.PREF_UNIT_SYSTEM, null))
+        Units.current = loaded
+        if (loaded == appliedUnitSystem) return
+        appliedUnitSystem = loaded
+
+        val minSpeedKph = prefs.getFloat(
+            SettingsManager.PREF_TREADMILL_MIN_SPEED_KPH,
+            SettingsManager.DEFAULT_TREADMILL_MIN_SPEED_KPH.toFloat()
+        ).toDouble()
+        val maxSpeedKph = prefs.getFloat(
+            SettingsManager.PREF_TREADMILL_MAX_SPEED_KPH,
+            SettingsManager.DEFAULT_TREADMILL_MAX_SPEED_KPH.toFloat()
+        ).toDouble()
+        treadmillMinPaceSeconds = PaceConverter.speedToPaceSeconds(maxSpeedKph)
+        treadmillMaxPaceSeconds = PaceConverter.speedToPaceSeconds(minSpeedKph)
+        stepAdapter.treadmillMinPaceSeconds = treadmillMinPaceSeconds
+        stepAdapter.treadmillMaxPaceSeconds = treadmillMaxPaceSeconds
+        stepAdapter.notifyDataSetChanged()
+        workoutListAdapter.notifyDataSetChanged()
+        updateSummary(viewModel.summary.value)
+        previewChart?.invalidate()
     }
 
     override fun onPause() {

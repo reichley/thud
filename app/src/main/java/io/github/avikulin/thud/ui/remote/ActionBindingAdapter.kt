@@ -11,6 +11,7 @@ import io.github.avikulin.thud.R
 import io.github.avikulin.thud.domain.model.RemoteAction
 import io.github.avikulin.thud.service.RemoteControlManager.ActionBinding
 import io.github.avikulin.thud.ui.components.TouchSpinner
+import io.github.avikulin.thud.util.Units
 
 /**
  * Adapter for the right-pane action bindings list.
@@ -58,16 +59,29 @@ class ActionBindingAdapter(
         if (action.hasValue) {
             holder.spinnerContainer.visibility = View.VISIBLE
             val isSpeed = action == RemoteAction.SPEED_UP || action == RemoteAction.SPEED_DOWN
+            // Speed increments are stored as km/h. The spinner shows the active unit
+            // and steps by 0.1 of that unit (0.1 km/h or 0.1 mph).
+            val storedKph = binding?.value
+            val displaySpeed = if (isSpeed && storedKph != null) Units.toDisplaySpeed(storedKph) else 0.5
             val spinner = TouchSpinner(context).apply {
-                minValue = if (isSpeed) 0.1 else 0.5
-                maxValue = if (isSpeed) 2.0 else 5.0
-                step = if (isSpeed) 0.1 else 0.5
-                format = TouchSpinner.Format.DECIMAL
-                suffix = if (isSpeed) " ${context.getString(R.string.remote_unit_kph)}"
-                         else " ${String.format(context.getString(R.string.remote_unit_percent))}"
-                value = binding?.value ?: if (isSpeed) 0.5 else 0.5
+                if (isSpeed) {
+                    minValue = minOf(0.1, displaySpeed)
+                    maxValue = maxOf(2.0, displaySpeed)
+                    step = 0.1
+                    format = if (Units.isImperial()) TouchSpinner.Format.DECIMAL_2 else TouchSpinner.Format.DECIMAL
+                    suffix = " ${Units.speedUnitLabel()}"
+                    value = displaySpeed
+                } else {
+                    minValue = 0.5
+                    maxValue = 5.0
+                    step = 0.5
+                    format = TouchSpinner.Format.DECIMAL
+                    suffix = " ${String.format(context.getString(R.string.remote_unit_percent))}"
+                    value = binding?.value ?: 0.5
+                }
                 onValueChanged = { newValue ->
-                    onValueChanged(action, newValue)
+                    val stored = if (isSpeed) Units.displaySpeedToKph(newValue) else newValue
+                    onValueChanged(action, stored)
                 }
             }
             holder.spinnerContainer.addView(spinner)
