@@ -11,9 +11,11 @@ import android.view.View
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.data.entity.SpeedCalibrationPoint
-import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.SpeedCalibrationManager
+import io.github.avikulin.thud.util.UnitSystem
+import io.github.avikulin.thud.util.Units
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -49,6 +51,8 @@ class SpeedCalibrationChart(context: Context) : View(context) {
     private var pointCount = 0
     private var polyCoefficients: DoubleArray? = null  // null = linear mode, non-null = polynomial
     private var curveSinIncline = 0.0  // sin(θ) at which the polynomial curve is evaluated
+    /** Axis numbers are in this system. The stored fit stays in km/h. */
+    private var displaySystem: UnitSystem = UnitSystem.METRIC
 
     // Treadmill speed range (for axis scaling when no data)
     private var treadmillMinKph = 1.6
@@ -131,7 +135,8 @@ class SpeedCalibrationChart(context: Context) : View(context) {
         treadmillMinKph: Double = 1.6,
         treadmillMaxKph: Double = 20.0,
         polynomialCoefficients: DoubleArray? = null,
-        sinIncline: Double = 0.0
+        sinIncline: Double = 0.0,
+        displaySystem: UnitSystem = Units.current
     ) {
         points = pairs
         regressionA = a
@@ -142,10 +147,16 @@ class SpeedCalibrationChart(context: Context) : View(context) {
         this.treadmillMaxKph = treadmillMaxKph
         polyCoefficients = polynomialCoefficients
         curveSinIncline = sinIncline
+        this.displaySystem = displaySystem
 
         computeAxisRange(pairs, a, b)
         invalidate()
     }
+
+    private fun toDisplay(kph: Double): Double = Units.toDisplaySpeed(kph, displaySystem)
+
+    private fun toCanonical(displaySpeed: Double): Double =
+        Units.displaySpeedToKph(displaySpeed, displaySystem)
 
     /**
      * Compute axis ranges from data points, or from treadmill speed range when no data.
@@ -153,11 +164,14 @@ class SpeedCalibrationChart(context: Context) : View(context) {
      * Y-axis adjusts to fit the identity line (y=x), regression line/curve, and data dots.
      */
     private fun computeAxisRange(pairs: List<SpeedCalibrationPoint>, a: Double, b: Double) {
-        // X-axis: treadmill speed range only (with data, use data range; without, use device range)
-        val dataXMin = if (pairs.isNotEmpty()) pairs.minOf { it.treadmillKph } else treadmillMinKph
-        val dataXMax = if (pairs.isNotEmpty()) pairs.maxOf { it.treadmillKph } else treadmillMaxKph
+        // X-axis: treadmill speed range only (with data, use data range; without, use device range).
+        // Extents are converted so both axes use the same speed unit. The fit itself stays in km/h.
+        val dataXMinKph = if (pairs.isNotEmpty()) pairs.minOf { it.treadmillKph } else treadmillMinKph
+        val dataXMaxKph = if (pairs.isNotEmpty()) pairs.maxOf { it.treadmillKph } else treadmillMaxKph
+        val dataXMin = toDisplay(dataXMinKph)
+        val dataXMax = toDisplay(dataXMaxKph)
         val xMargin = (dataXMax - dataXMin) * 0.05 + 0.5
-        xMin = floor((dataXMin - xMargin) * 2) / 2  // snap to 0.5
+        xMin = floor((dataXMin - xMargin) * 2) / 2  // snap to 0.5 of the display unit
         xMax = ceil((dataXMax + xMargin) * 2) / 2
 
         // Y-axis: must encompass identity line (y=x), regression line/curve, and data dots
@@ -167,24 +181,24 @@ class SpeedCalibrationChart(context: Context) : View(context) {
 
         val poly = polyCoefficients
         if (poly != null) {
-            // Sample polynomial at several points to find Y extent
+            // Sample the km/h polynomial, then convert y so the curve is the same physical fit.
             val steps = 20
             for (i in 0..steps) {
-                val x = dataXMin + (dataXMax - dataXMin) * i / steps
-                val y = SpeedCalibrationManager.evaluatePolynomial(poly, x, curveSinIncline)
+                val xKph = dataXMinKph + (dataXMaxKph - dataXMinKph) * i / steps
+                val y = toDisplay(SpeedCalibrationManager.evaluatePolynomial(poly, xKph, curveSinIncline))
                 allYMin = min(allYMin, y)
                 allYMax = max(allYMax, y)
             }
         } else {
-            val regYAtXMin = a * dataXMin + b
-            val regYAtXMax = a * dataXMax + b
+            val regYAtXMin = toDisplay(a * dataXMinKph + b)
+            val regYAtXMax = toDisplay(a * dataXMaxKph + b)
             allYMin = min(min(allYMin, regYAtXMin), regYAtXMax)
             allYMax = max(max(allYMax, regYAtXMax), regYAtXMin)
         }
 
         if (pairs.isNotEmpty()) {
-            allYMin = min(allYMin, pairs.minOf { it.strydKph })
-            allYMax = max(allYMax, pairs.maxOf { it.strydKph })
+            allYMin = min(allYMin, pairs.minOf { toDisplay(it.strydKph) })
+            allYMax = max(allYMax, pairs.maxOf { toDisplay(it.strydKph) })
         }
 
         val yMargin = (allYMax - allYMin) * 0.05 + 0.5
@@ -213,14 +227,14 @@ class SpeedCalibrationChart(context: Context) : View(context) {
         val plotTop = paddingPx / 2
         val plotBottom = height - paddingPx - axisLabelOffset
 
-        // Grid lines at integer kph values
+        // Grid lines in the display speed unit (km/h or mph).
         val xStep = niceStep(xMax - xMin)
         var gx = ceil(xMin / xStep) * xStep
         while (gx <= xMax) {
             val px = mapX(gx, plotLeft, plotRight)
             canvas.drawLine(px, plotTop, px, plotBottom, gridPaint)
             canvas.drawText(
-                String.format(Locale.US, "%.0f", gx),
+                formatTick(gx),
                 px, plotBottom + axisLabelOffset * 0.8f, axisTextPaint
             )
             gx += xStep
@@ -231,7 +245,7 @@ class SpeedCalibrationChart(context: Context) : View(context) {
             canvas.drawLine(plotLeft, py, plotRight, py, gridPaint)
             axisTextPaint.textAlign = Paint.Align.RIGHT
             canvas.drawText(
-                String.format(Locale.US, "%.0f", gy),
+                formatTick(gy),
                 plotLeft - 4f, py + axisTextPaint.textSize / 3, axisTextPaint
             )
             axisTextPaint.textAlign = Paint.Align.CENTER
@@ -252,19 +266,20 @@ class SpeedCalibrationChart(context: Context) : View(context) {
         val poly = polyCoefficients
         linePath.reset()
         if (poly != null) {
-            // Polynomial curve: draw multi-segment path
+            // Polynomial curve in km/h, plotted in the display unit.
             for (i in 0..CURVE_SEGMENTS) {
                 val x = xMin + (xMax - xMin) * i / CURVE_SEGMENTS
-                val y = SpeedCalibrationManager.evaluatePolynomial(poly, x, curveSinIncline)
-                    .coerceIn(yMin, yMax)
+                val y = toDisplay(
+                    SpeedCalibrationManager.evaluatePolynomial(poly, toCanonical(x), curveSinIncline)
+                ).coerceIn(yMin, yMax)
                 val px = mapX(x, plotLeft, plotRight)
                 val py = mapY(y, plotTop, plotBottom)
                 if (i == 0) linePath.moveTo(px, py) else linePath.lineTo(px, py)
             }
         } else {
-            // Straight regression line
-            val regYStart = (regressionA * xMin + regressionB).coerceIn(yMin, yMax)
-            val regYEnd = (regressionA * xMax + regressionB).coerceIn(yMin, yMax)
+            // Straight regression line. a is unitless; b is km/h, converted with the axes.
+            val regYStart = toDisplay(regressionA * toCanonical(xMin) + regressionB).coerceIn(yMin, yMax)
+            val regYEnd = toDisplay(regressionA * toCanonical(xMax) + regressionB).coerceIn(yMin, yMax)
             linePath.moveTo(
                 mapX(xMin, plotLeft, plotRight),
                 mapY(regYStart, plotTop, plotBottom)
@@ -278,20 +293,36 @@ class SpeedCalibrationChart(context: Context) : View(context) {
 
         // Data points (semi-transparent dots)
         for (p in points) {
-            val px = mapX(p.treadmillKph, plotLeft, plotRight)
-            val py = mapY(p.strydKph, plotTop, plotBottom)
+            val px = mapX(toDisplay(p.treadmillKph), plotLeft, plotRight)
+            val py = mapY(toDisplay(p.strydKph), plotTop, plotBottom)
             // Clip to plot area
             if (px in plotLeft..plotRight && py in plotTop..plotBottom) {
                 canvas.drawCircle(px, py, dotRadius, dotPaint)
             }
         }
 
-        // Axis labels
-        canvas.drawText("Treadmill (km/h)", (plotLeft + plotRight) / 2, height.toFloat() - 2f, labelTextPaint)
+        // Axis labels in the active speed unit.
+        val unit = Units.speedUnitLabel(displaySystem)
+        canvas.drawText(
+            context.getString(R.string.calibration_axis_treadmill, unit),
+            (plotLeft + plotRight) / 2, height.toFloat() - 2f, labelTextPaint
+        )
         canvas.save()
         canvas.rotate(-90f, labelTextPaint.textSize, (plotTop + plotBottom) / 2)
-        canvas.drawText("Stryd (km/h)", labelTextPaint.textSize, (plotTop + plotBottom) / 2, labelTextPaint)
+        canvas.drawText(
+            context.getString(R.string.calibration_axis_stryd, unit),
+            labelTextPaint.textSize, (plotTop + plotBottom) / 2, labelTextPaint
+        )
         canvas.restore()
+    }
+
+    /** Integer ticks stay whole numbers. Half-unit imperial ticks keep one decimal. */
+    private fun formatTick(value: Double): String {
+        return if (displaySystem == UnitSystem.IMPERIAL && abs(value - value.toInt()) > 0.05) {
+            String.format(Locale.US, "%.1f", value)
+        } else {
+            String.format(Locale.US, "%.0f", value)
+        }
     }
 
     private fun mapX(value: Double, left: Float, right: Float): Float {

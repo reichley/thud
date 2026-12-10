@@ -172,9 +172,8 @@ class HUDDisplayManager(
                 gravity = Gravity.TOP or Gravity.START
             )
 
-            windowManager.addView(topView, hudParams)
-
-            // Initialize text views
+            // Initialize text views before the overlay is shown, so the first frame
+            // uses the active unit instead of the metric layout defaults.
             tvIncline = topView?.findViewById(R.id.tvIncline)
             tvPace = topView?.findViewById(R.id.tvPace)
             tvRawSpeed = topView?.findViewById(R.id.tvRawSpeed)
@@ -243,8 +242,9 @@ class HUDDisplayManager(
             btnSettings?.setOnClickListener { listener?.onSettingsClicked() }
             btnClose?.setOnClickListener { listener?.onCloseClicked() }
 
-            // Refresh display with current values
+            // Refresh display with current values, then show the overlay.
             refreshHudDisplay()
+            windowManager.addView(topView, hudParams)
 
             Log.d(TAG, "HUD shown")
         }

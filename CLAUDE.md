@@ -107,20 +107,22 @@ TelemetryManager receives rawSpeed → state.currentSpeedKph = rawSpeed
 **Raw speed used ONLY for:** HUD pace box lower text `(X.X kph)` display, `TelemetryManager.setTreadmillSpeed()` conversion, and `WorkoutDataPoint.rawTreadmillSpeedKph` (for calibration data collection).
 
 ### ⚠️ INCLINE - ABSOLUTE RULE ⚠️
-**ALL incline throughout the app uses EFFECTIVE incline (outdoor equivalent)!**
+**Incline display and commands match the console unless the user sets a non-zero adjustment.**
 
-- Effective = treadmill incline - adjustment (default adjustment = 1.0)
-- 1% treadmill ≈ flat outdoor (no air resistance)
+- Effective = treadmill incline − `state.inclineAdjustment`
+- Default adjustment is **0** (flat console = 0%, a command of X% sends X% to GlassOS)
+- The old default was 1.0 so that 1% belt incline counted as flat outdoor (no air resistance), which made a flat belt display as −1%. Existing installs with that stored 1.0 are migrated to 0. Any other stored value is kept.
+- The setting remains on Settings → Treadmill. Non-zero still means “this console incline is treated as 0%.”
 
-**Setting:** `TelemetryManager.setTreadmillIncline(effectivePercent)` adds `state.inclineAdjustment` before sending to GlassOS.
+**Setting:** `TelemetryManager.setTreadmillIncline(effectivePercent)` adds `state.inclineAdjustment`, then clamps to the console min/max, before sending to GlassOS.
 **Reading:** `TelemetryManager.onInclineUpdate(treadmillPercent)` subtracts `state.inclineAdjustment` before storing in `state.currentInclinePercent`.
 
-All stored/displayed values (`state.currentInclinePercent`, popup menu, min/max, editor, StrydManager`) are effective incline.
+All stored/displayed values (`state.currentInclinePercent`, popup menu, min/max, editor, StrydManager) are effective incline. With the default adjustment of 0, that is the console incline.
 
 ### ⚠️ PACE PROGRESSION (Gradual Speed Change Within a Step) ⚠️
 `WorkoutStep.paceEndTargetKph` (nullable, since DB version 9) enables gradual pace change from `paceTargetKph` to `paceEndTargetKph` over a step's duration. Pace-only (no incline progression).
 
-**Engine:** `WorkoutExecutionEngine` tracks `currentProgressionBaseSpeed` (0 = inactive). Computes progress on each tick (time-based for TIME, distance-based for DISTANCE), rounds to 0.1 kph, emits `SpeedAdjusted` events.
+**Engine:** `WorkoutExecutionEngine` tracks `currentProgressionBaseSpeed` (0 = inactive). Computes progress on each tick (time-based for TIME, distance-based for DISTANCE), rounds to 0.1 of the active speed unit (0.1 km/h, or 0.1 mph converted exactly back to km/h), emits `SpeedAdjusted` events. `TelemetryManager.setTreadmillSpeed` clamps the raw command to the console min/max.
 
 **Coefficient interaction:** `getEffectiveSpeed()` returns `currentProgressionBaseSpeed * speedAdjustmentCoefficient`. `updateAdjustmentCoefficients()` uses the dynamic base (not the static `paceTargetKph`).
 

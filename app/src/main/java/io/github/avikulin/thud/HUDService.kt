@@ -69,6 +69,7 @@ import io.github.avikulin.thud.util.DfaAlpha1Calculator
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.SpeedCalibrationManager
 import io.github.avikulin.thud.util.TssCalculator
+import io.github.avikulin.thud.util.Units
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import com.ifit.glassos.workout.WorkoutState
@@ -124,6 +125,9 @@ class HUDService : Service(),
         // Notification
         private const val NOTIFICATION_CHANNEL_ID = "HUD_SERVICE_CHANNEL"
         private const val NOTIFICATION_ID = 1
+
+        /** Free-run speed when the physical Start button begins a run. 3.0 of the active unit. */
+        private const val FREE_RUN_START_DISPLAY_SPEED = 3.0
 
         private val SANITIZE_REGEX = Regex("[^a-zA-Z0-9_-]")
         private val SCREENSHOT_DATE_FORMAT = java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", java.util.Locale.US)
@@ -2335,9 +2339,10 @@ class HUDService : Service(),
                 Log.d(TAG, "Treadmill RUNNING - starting free run")
                 chartManager.clearPlannedSegments()  // Reset to free run mode
                 startNewRun()
-                // Set default speed and incline for free runs
-                telemetryManager.setTreadmillSpeed(3.0)  // 3 kph default
-                telemetryManager.setTreadmillIncline(0.0)  // 0% effective
+                // 3.0 of the active unit (3.0 km/h or 3.0 mph), converted exactly to km/h.
+                // setTreadmillSpeed clamps the raw command to the console min/max.
+                telemetryManager.setTreadmillSpeed(Units.displaySpeedToKph(FREE_RUN_START_DISPLAY_SPEED))
+                telemetryManager.setTreadmillIncline(0.0)  // 0% shown; adjustment applied on the way to GlassOS
             }
             else -> {
                 // Workout is in some other state (Running, Paused, etc.) - resume recording

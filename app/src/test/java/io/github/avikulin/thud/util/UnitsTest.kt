@@ -131,4 +131,90 @@ class UnitsTest {
             assertEquals(0.5, speeds[i] - speeds[i - 1], 1e-12)
         }
     }
+
+    @Test
+    fun massRoundTripUsesExactPound() {
+        assertEquals(0.45359237, Units.KG_PER_LB, 0.0)
+        assertEquals(Units.KG_PER_LB, Units.lbToKg(1.0), 0.0)
+        assertEquals(1.0, Units.kgToLb(Units.KG_PER_LB), 1e-12)
+        assertEquals(1.0, Units.kgToLb(Units.lbToKg(1.0)), 1e-12)
+
+        Units.current = UnitSystem.METRIC
+        assertEquals(70.0, Units.toDisplayMass(70.0), 0.0)
+        assertEquals(70.0, Units.displayMassToKg(70.0), 0.0)
+        assertEquals("kg", Units.massUnitLabel())
+
+        Units.current = UnitSystem.IMPERIAL
+        val pounds = Units.toDisplayMass(70.0)
+        assertEquals(70.0 / Units.KG_PER_LB, pounds, 1e-12)
+        assertEquals(70.0, Units.displayMassToKg(pounds), 1e-9)
+        assertEquals("lb", Units.massUnitLabel())
+    }
+
+    @Test
+    fun metricSpeedQuantizeStaysOnTenthKph() {
+        Units.current = UnitSystem.METRIC
+        assertEquals(10.0, Units.quantizeToDisplayStep(10.04), 0.0)
+        assertEquals(10.1, Units.quantizeToDisplayStep(10.05), 1e-12)
+        assertEquals(10.0, Units.quantizeToDisplayStep(10.0), 0.0)
+    }
+
+    @Test
+    fun imperialSpeedQuantizeIsExactTenthMph() {
+        Units.current = UnitSystem.IMPERIAL
+        val sixMph = Units.mphToKph(6.0)
+        assertEquals(sixMph, Units.quantizeToDisplayStep(sixMph), 1e-12)
+
+        val quantized = Units.quantizeToDisplayStep(10.0)
+        val shown = Units.toDisplaySpeed(quantized)
+        assertEquals(6.2, shown, 1e-12)
+        // The command is the exact km/h of 6.2 mph, not a 0.1 km/h rounding of 10.
+        assertEquals(6.2 * Units.KM_PER_MILE, quantized, 1e-12)
+
+        val next = Units.quantizeToDisplayStep(quantized + Units.displayStepToKph(0.1))
+        assertEquals(0.1, Units.toDisplaySpeed(next) - Units.toDisplaySpeed(quantized), 1e-12)
+    }
+
+    @Test
+    fun freeRunStartSpeedIsThreeOfTheActiveUnitAndClamped() {
+        assertEquals(3.0, Units.displaySpeedToKph(3.0, UnitSystem.METRIC), 0.0)
+        assertEquals(3.0, Units.commandKph(3.0, 1.6, 22.5, UnitSystem.METRIC), 0.0)
+
+        val imperial = Units.commandKph(3.0, 1.6, 22.5, UnitSystem.IMPERIAL)
+        assertEquals(3.0 * Units.KM_PER_MILE, imperial, 0.0)
+        assertEquals(22.5, Units.commandKph(30.0, 1.6, 22.5, UnitSystem.IMPERIAL), 0.0)
+        assertEquals(1.6, Units.commandKph(0.1, 1.6, 22.5, UnitSystem.IMPERIAL), 0.0)
+    }
+
+    @Test
+    fun calibrationDisplayIsTheSamePhysicalFit() {
+        val a = 0.92
+        val b = 0.4
+        val xKph = 12.0
+        val yKph = a * xKph + b
+        val xMph = Units.kphToMph(xKph)
+        val bMph = Units.linearInterceptToDisplay(b, UnitSystem.IMPERIAL)
+        val yMph = a * xMph + bMph
+        assertEquals(Units.kphToMph(yKph), yMph, 1e-12)
+        assertEquals(b, Units.linearInterceptFromDisplay(bMph, UnitSystem.IMPERIAL), 1e-12)
+        val (minMph, maxMph) = Units.linearInterceptBounds(UnitSystem.IMPERIAL)
+        assertEquals(Units.kphToMph(-5.0), minMph, 1e-12)
+        assertEquals(Units.kphToMph(5.0), maxMph, 1e-12)
+
+        val coefficients = doubleArrayOf(0.2, 0.95, 0.001, -0.00001, 0.5, 0.02)
+        val sin = 0.03
+        val polyKph = SpeedCalibrationManager.evaluatePolynomial(coefficients, xKph, sin)
+        val displayCoeffs = Units.polynomialCoefficientsToDisplay(coefficients, UnitSystem.IMPERIAL)
+        val polyMph = SpeedCalibrationManager.evaluatePolynomial(displayCoeffs, xMph, sin)
+        assertEquals(Units.kphToMph(polyKph), polyMph, 1e-9)
+        // C1 and C5 are unchanged; C0 and C4 are speed offsets.
+        assertEquals(coefficients[1], displayCoeffs[1], 0.0)
+        assertEquals(coefficients[5], displayCoeffs[5], 0.0)
+        assertEquals(coefficients[0] / Units.KM_PER_MILE, displayCoeffs[0], 1e-12)
+        assertEquals(coefficients[4] / Units.KM_PER_MILE, displayCoeffs[4], 1e-12)
+
+        val metricCopy = Units.polynomialCoefficientsToDisplay(coefficients, UnitSystem.METRIC)
+        assertEquals(coefficients[2], metricCopy[2], 0.0)
+        assertEquals(coefficients[3], metricCopy[3], 0.0)
+    }
 }

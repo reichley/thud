@@ -149,8 +149,10 @@ class RemoteControlManager(
         }
         val fromPending = pendingInclineEffective != null
         val currentEffective = pendingInclineEffective ?: state.currentInclinePercent
-        val minEffective = state.minInclinePercent - state.inclineAdjustment
-        val maxEffective = state.maxInclinePercent - state.inclineAdjustment
+        // state min/max are already effective (console range minus adjustment).
+        // Do not subtract the adjustment again — that would command past the console limit.
+        val minEffective = minOf(state.minInclinePercent, state.maxInclinePercent)
+        val maxEffective = maxOf(state.minInclinePercent, state.maxInclinePercent)
         val newEffective = (currentEffective + deltaPct).coerceIn(minEffective, maxEffective)
         pendingInclineEffective = newEffective
         Log.d(TAG, "adjustIncline: delta=$deltaPct, from=${if (fromPending) "pending" else "state"}=$currentEffective, target=$newEffective")
