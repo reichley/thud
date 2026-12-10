@@ -117,9 +117,10 @@ class ServiceStateHolder {
         (adjustedKph - speedCalibrationB) / paceCoefficient
     }
 
-    // Incline adjustment (effective incline = treadmill incline - adjustment)
-    // Default 1.0 means 1% treadmill incline = flat outdoor running
-    @Volatile var inclineAdjustment = 1.0
+    // Incline adjustment (effective incline = treadmill incline - adjustment).
+    // 0 means the HUD and commands match the console. The old default of 1.0 treated
+    // 1% belt incline as flat outdoor running, so a flat belt displayed as -1%.
+    @Volatile var inclineAdjustment = 0.0
 
     /** Raw treadmill incline = effective incline + adjustment. For speed calibration. */
     val currentRawInclinePercent: Double get() = currentInclinePercent + inclineAdjustment

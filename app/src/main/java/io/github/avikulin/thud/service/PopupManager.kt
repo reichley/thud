@@ -23,6 +23,7 @@ import android.widget.ImageView
 import android.widget.ScrollView
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.util.HeartRateZones
+import io.github.avikulin.thud.util.InclineMapping
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.Units
 import com.ifit.glassos.workout.WorkoutState
@@ -321,14 +322,16 @@ class PopupManager(
             // Fallback: get treadmill range and convert to effective incline
             val treadmillMinIncline = client?.minInclinePercent?.takeIf { it.isFinite() } ?: -6.0
             val treadmillMaxIncline = client?.maxInclinePercent?.takeIf { it.isFinite() && it > treadmillMinIncline } ?: 40.0
-            val effectiveMinIncline = treadmillMinIncline - state.inclineAdjustment
-            val effectiveMaxIncline = treadmillMaxIncline - state.inclineAdjustment
+            val effectiveMinIncline = InclineMapping.toEffective(treadmillMinIncline, state.inclineAdjustment)
+            val effectiveMaxIncline = InclineMapping.toEffective(treadmillMaxIncline, state.inclineAdjustment)
             ServiceStateHolder.generateInclineValues(effectiveMinIncline, effectiveMaxIncline)
         }
         if (inclines.isEmpty()) {
             Log.w(TAG, "Incline popup: generated empty inclines, using defaults")
-            // Default values also as effective incline (with 1% adjustment: -7 to 39)
-            inclines = ServiceStateHolder.generateInclineValues(-6.0 - state.inclineAdjustment, 40.0 - state.inclineAdjustment)
+            inclines = ServiceStateHolder.generateInclineValues(
+                InclineMapping.toEffective(-6.0, state.inclineAdjustment),
+                InclineMapping.toEffective(40.0, state.inclineAdjustment)
+            )
         }
         val numValues = inclines.size
         val numRows = (numValues + INCLINE_GRID_COLUMNS - 1) / INCLINE_GRID_COLUMNS

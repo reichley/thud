@@ -26,6 +26,7 @@ import io.github.avikulin.thud.ui.components.OneKnobSlider
 import io.github.avikulin.thud.ui.components.SpeedCalibrationChart
 import io.github.avikulin.thud.ui.components.ZoneSlider
 import io.github.avikulin.thud.ui.components.TouchSpinner
+import io.github.avikulin.thud.util.InclineMapping
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.SpeedCalibrationManager
 import io.github.avikulin.thud.util.UnitSystem
@@ -79,6 +80,8 @@ class SettingsManager(
         const val PREF_CALIBRATION_INCLINE_MAX = "calibration_incline_max"
         const val PREF_FIT_USE_STRYD_SPEED = "fit_use_stryd_speed"
         const val PREF_INCLINE_ADJUSTMENT = "incline_adjustment"
+        /** Set once the old default adjustment of 1% has been migrated to 0. */
+        const val PREF_INCLINE_TRUE_ZERO = "incline_adjustment_true_zero"
         const val PREF_INCLINE_POWER_COEFFICIENT = "incline_power_coefficient"
         const val PREF_CHART_VISIBLE = "chart_visible"
         const val PREF_WORKOUT_PANEL_VISIBLE = "workout_panel_visible"
@@ -188,7 +191,7 @@ class SettingsManager(
 
         // Defaults
         const val DEFAULT_PACE_COEFFICIENT = 1.0
-        const val DEFAULT_INCLINE_ADJUSTMENT = 1.0  // 1% treadmill = flat outdoor
+        const val DEFAULT_INCLINE_ADJUSTMENT = InclineMapping.DEFAULT_ADJUSTMENT
         const val DEFAULT_INCLINE_POWER_COEFFICIENT = 0.5
         const val DEFAULT_THRESHOLD_PACE_KPH = 10.0  // 6:00/km pace
         const val DEFAULT_INCLINE = 0.0
@@ -315,6 +318,7 @@ class SettingsManager(
     private var sliderSlopeA: OneKnobSlider? = null
     private var sliderOffsetB: OneKnobSlider? = null
     private var tvCalibrationEquation: TextView? = null
+    private var tvCalibrationOffsetLabel: TextView? = null
     private var cachedCalibrationPoints: List<SpeedCalibrationPoint> = emptyList()
     private var calibrationScope: CoroutineScope? = null
     private var spinnerInclineAdjustment: TouchSpinner? = null
@@ -402,6 +406,7 @@ class SettingsManager(
      * Load settings from SharedPreferences into state holder.
      */
     fun loadSettings() {
+        migrateInclineAdjustment()
         Units.current = UnitSystem.fromPref(prefs.getString(PREF_UNIT_SYSTEM, null))
         state.paceCoefficient = prefs.getFloat(PREF_PACE_COEFFICIENT, DEFAULT_PACE_COEFFICIENT.toFloat()).toDouble()
         state.speedCalibrationB = prefs.getFloat(PREF_SPEED_CALIBRATION_B, 0f).toDouble()
@@ -417,7 +422,10 @@ class SettingsManager(
         state.calibrationInclineMinPercent = prefs.getFloat(PREF_CALIBRATION_INCLINE_MIN, 0f).toDouble()
         state.calibrationInclineMaxPercent = prefs.getFloat(PREF_CALIBRATION_INCLINE_MAX, 0f).toDouble()
         state.fitUseStrydSpeed = prefs.getBoolean(PREF_FIT_USE_STRYD_SPEED, true)
-        state.inclineAdjustment = prefs.getFloat(PREF_INCLINE_ADJUSTMENT, DEFAULT_INCLINE_ADJUSTMENT.toFloat()).toDouble()
+        state.inclineAdjustment = prefs.getFloat(
+            PREF_INCLINE_ADJUSTMENT,
+            DEFAULT_INCLINE_ADJUSTMENT.toFloat()
+        ).toDouble()
         state.inclinePowerCoefficient = prefs.getFloat(PREF_INCLINE_POWER_COEFFICIENT, DEFAULT_INCLINE_POWER_COEFFICIENT.toFloat()).toDouble()
         state.thresholdPaceKph = prefs.getFloat(PREF_THRESHOLD_PACE_KPH, DEFAULT_THRESHOLD_PACE_KPH.toFloat()).toDouble()
         Log.d(TAG, "Loaded thresholdPaceKph=${state.thresholdPaceKph} from SharedPreferences")
@@ -575,6 +583,27 @@ class SettingsManager(
             putFloat(PREF_TREADMILL_MIN_INCLINE, minIncline.toFloat())
             putFloat(PREF_TREADMILL_MAX_INCLINE, maxIncline.toFloat())
         }
+    }
+
+    /**
+     * Existing installs stored the old default of 1% (1% belt = flat outdoor).
+     * That value becomes 0 so a flat console reads as 0%. A different stored
+     * value is a user choice and is kept. Runs once per profile.
+     */
+    private fun migrateInclineAdjustment() {
+        if (prefs.getBoolean(PREF_INCLINE_TRUE_ZERO, false)) return
+        val value = if (prefs.contains(PREF_INCLINE_ADJUSTMENT)) {
+            InclineMapping.migrateStoredAdjustment(
+                prefs.getFloat(PREF_INCLINE_ADJUSTMENT, 0f).toDouble()
+            )
+        } else {
+            InclineMapping.DEFAULT_ADJUSTMENT
+        }
+        prefs.edit {
+            putFloat(PREF_INCLINE_ADJUSTMENT, value.toFloat())
+            putBoolean(PREF_INCLINE_TRUE_ZERO, true)
+        }
+        Log.d(TAG, "Incline adjustment migrated to $value%")
     }
 
     /**
@@ -930,12 +959,9 @@ class SettingsManager(
             }
 
             spinnerWeight = TouchSpinner(service).apply {
-                minValue = 40.0; maxValue = 150.0; step = 0.1
-                format = TouchSpinner.Format.DECIMAL
-                suffix = service.getString(R.string.unit_kg)
-                value = state.userWeightKg
                 layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
             }
+            applyWeightSpinner(spinnerWeight!!, state.userWeightKg)
             leftColumn.addView(createSettingsRow(service.getString(R.string.settings_user_weight_label), spinnerWeight!!))
 
             spinnerAge = TouchSpinner(service).apply {
@@ -1103,6 +1129,89 @@ class SettingsManager(
         reexpressSpeed(spinnerPowerSpeedAdj, state.powerSpeedAdjustmentKph, from, 0.1, 1.0, 0.1)
         reexpressSpeed(spinnerPowerSpeedUrgentAdj, state.powerSpeedUrgentAdjustmentKph, from, 0.2, 2.0, 0.1)
         reexpressSpeed(spinnerPowerMaxSpeedAdj, state.powerMaxSpeedAdjustmentKph, from, 1.0, 5.0, 0.5)
+        reexpressWeight(from)
+        reexpressIntercept(from)
+        updateCalibrationOffsetLabel()
+        refreshCalibrationDisplay()
+    }
+
+    private fun massSuffix(): String =
+        service.getString(
+            if (draftUnitSystem == UnitSystem.IMPERIAL) R.string.unit_lb else R.string.unit_kg
+        )
+
+    /** Body weight stays in kilograms. The spinner shows kg or lb. */
+    private fun applyWeightSpinner(spinner: TouchSpinner, kg: Double) {
+        val shown = Units.toDisplayMass(kg, draftUnitSystem)
+        val minMass = Units.toDisplayMass(40.0, draftUnitSystem)
+        val maxMass = Units.toDisplayMass(150.0, draftUnitSystem)
+        spinner.minValue = -1e9
+        spinner.maxValue = 1e9
+        spinner.step = 0.1
+        spinner.format = TouchSpinner.Format.DECIMAL
+        spinner.suffix = " ${massSuffix()}"
+        spinner.value = shown
+        spinner.minValue = minOf(minMass, shown)
+        spinner.maxValue = maxOf(maxMass, shown)
+        spinner.invalidate()
+    }
+
+    private fun reexpressWeight(from: UnitSystem) {
+        val spinner = spinnerWeight ?: return
+        val expected = Units.toDisplayMass(state.userWeightKg, from)
+        val kg = if (abs(spinner.value - expected) < 1e-4) {
+            state.userWeightKg
+        } else {
+            Units.displayMassToKg(spinner.value, from)
+        }
+        applyWeightSpinner(spinner, kg)
+    }
+
+    private fun canonicalWeightKg(): Double {
+        val spinner = spinnerWeight ?: return state.userWeightKg
+        val expected = Units.toDisplayMass(state.userWeightKg, draftUnitSystem)
+        return if (abs(spinner.value - expected) < 1e-4) {
+            state.userWeightKg
+        } else {
+            Units.displayMassToKg(spinner.value, draftUnitSystem)
+        }
+    }
+
+    /** Offset slider shows km/h or mph. The stored intercept stays km/h. Slope is unitless. */
+    private fun applyInterceptSlider(interceptKph: Double) {
+        val slider = sliderOffsetB ?: return
+        val (minB, maxB) = Units.linearInterceptBounds(draftUnitSystem)
+        slider.minValue = minB
+        slider.maxValue = maxB
+        slider.setValue(Units.linearInterceptToDisplay(interceptKph, draftUnitSystem))
+    }
+
+    private fun reexpressIntercept(from: UnitSystem) {
+        val slider = sliderOffsetB ?: return
+        val expected = Units.linearInterceptToDisplay(state.speedCalibrationB, from)
+        val interceptKph = if (abs(slider.getValue() - expected) < 1e-4) {
+            state.speedCalibrationB
+        } else {
+            Units.linearInterceptFromDisplay(slider.getValue(), from)
+        }
+        applyInterceptSlider(interceptKph)
+    }
+
+    private fun canonicalInterceptKph(): Double {
+        val slider = sliderOffsetB ?: return state.speedCalibrationB
+        val expected = Units.linearInterceptToDisplay(state.speedCalibrationB, draftUnitSystem)
+        return if (abs(slider.getValue() - expected) < 1e-4) {
+            state.speedCalibrationB
+        } else {
+            Units.linearInterceptFromDisplay(slider.getValue(), draftUnitSystem)
+        }
+    }
+
+    private fun updateCalibrationOffsetLabel() {
+        tvCalibrationOffsetLabel?.text = service.getString(
+            R.string.settings_calibration_intercept_label,
+            Units.speedUnitLabel(draftUnitSystem)
+        )
     }
 
     private fun reexpressSpeed(
@@ -1254,25 +1363,28 @@ class SettingsManager(
 
             // Offset (b) slider — label and slider in one row
             sliderOffsetB = OneKnobSlider(service).apply {
-                minValue = -5.0; maxValue = 5.0
-                setValue(state.speedCalibrationB)
                 isEnabled = !isAutoMode
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
                 )
                 onValueChangedListener = { refreshCalibrationDisplay() }
             }
+            applyInterceptSlider(state.speedCalibrationB)
             addView(LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                addView(TextView(service).apply {
-                    text = service.getString(R.string.settings_calibration_intercept_label)
+                tvCalibrationOffsetLabel = TextView(service).apply {
+                    text = service.getString(
+                        R.string.settings_calibration_intercept_label,
+                        Units.speedUnitLabel(draftUnitSystem)
+                    )
                     setTextColor(textColor)
                     layoutParams = LinearLayout.LayoutParams(labelWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-                })
+                }
+                addView(tvCalibrationOffsetLabel)
                 addView(sliderOffsetB)
             })
 
@@ -1400,14 +1512,21 @@ class SettingsManager(
         if (isAuto) {
             val coefficients = state.getPolynomialCoefficients()
             val r2 = if (n >= 10) SpeedCalibrationManager.computePolynomialR2(allPoints, coefficients) else 0.0
-            // In auto mode, pass a=1,b=0 as unused linear params; polynomial coefficients drive rendering
-            calibrationChart?.setData(chartPoints, 1.0, 0.0, r2, n, state.minSpeedKph, state.maxSpeedKph, coefficients, curveSinIncline)
+            // In auto mode, pass a=1,b=0 as unused linear params; polynomial coefficients drive rendering.
+            // Coefficients stay in km/h. The chart converts both axes for display.
+            calibrationChart?.setData(
+                chartPoints, 1.0, 0.0, r2, n, state.minSpeedKph, state.maxSpeedKph,
+                coefficients, curveSinIncline, draftUnitSystem
+            )
             updateCalibrationEquation(r2, n)
         } else {
             val a = sliderSlopeA?.getValue() ?: state.paceCoefficient
-            val b = sliderOffsetB?.getValue() ?: state.speedCalibrationB
+            val b = canonicalInterceptKph()
             val r2 = if (n >= 10) SpeedCalibrationManager.computeR2(allPoints, a, b) else 0.0
-            calibrationChart?.setData(chartPoints, a, b, r2, n, state.minSpeedKph, state.maxSpeedKph)
+            calibrationChart?.setData(
+                chartPoints, a, b, r2, n, state.minSpeedKph, state.maxSpeedKph,
+                displaySystem = draftUnitSystem
+            )
             updateCalibrationEquation(r2, n)
         }
     }
@@ -1423,8 +1542,13 @@ class SettingsManager(
         val r2Str = if (r2 != null) String.format(Locale.US, "  (R²=%.3f)", r2) else ""
         val nStr = if (n != null && n > 0) "  N=$n" else ""
 
+        val unit = Units.speedUnitLabel(draftUnitSystem)
         if (isAuto) {
-            val c = state.getPolynomialCoefficients()  // always 6: [C0, C1, C2, C3, C4, C5]
+            // Display coefficients are the same physical fit, written in the draft speed unit.
+            val c = Units.polynomialCoefficientsToDisplay(
+                state.getPolynomialCoefficients(),
+                draftUnitSystem
+            )
             val sb = StringBuilder()
             sb.append("y = ")
             sb.append(String.format(Locale.US, "%.3f", c[0]))
@@ -1446,15 +1570,16 @@ class SettingsManager(
             sb.append(String.format(Locale.US, "%s%.4f·x·sin(θ)", sign5, abs(c[5])))
             sb.append(r2Str)
             sb.append(nStr)
-            sb.append("  (km/h)")
+            sb.append("  ($unit)")
             tvCalibrationEquation?.text = sb.toString()
         } else {
             val a = sliderSlopeA?.getValue() ?: state.paceCoefficient
-            val b = sliderOffsetB?.getValue() ?: state.speedCalibrationB
+            val b = sliderOffsetB?.getValue()
+                ?: Units.linearInterceptToDisplay(state.speedCalibrationB, draftUnitSystem)
             val bSign = if (b >= 0) "+" else "−"
             val bAbs = abs(b)
             tvCalibrationEquation?.text = String.format(
-                Locale.US, "y = %.3fx %s %.2f%s%s  (km/h)", a, bSign, bAbs, r2Str, nStr
+                Locale.US, "y = %.3fx %s %.2f%s%s  (%s)", a, bSign, bAbs, r2Str, nStr, unit
             )
         }
     }
@@ -2740,8 +2865,8 @@ class SettingsManager(
         sliderSlopeA?.getValue()?.let { a ->
             state.paceCoefficient = a
         }
-        sliderOffsetB?.getValue()?.let { b ->
-            state.speedCalibrationB = b
+        sliderOffsetB?.let {
+            state.speedCalibrationB = canonicalInterceptKph()
         }
         state.speedCalibrationAuto = checkAutoCalibrate?.isChecked ?: state.speedCalibrationAuto
         spinnerRunWindow?.let { state.speedCalibrationRunWindow = it.value.toInt() }
@@ -2760,7 +2885,7 @@ class SettingsManager(
         }
 
         // Save user profile from spinners
-        spinnerWeight?.let { state.userWeightKg = it.value }
+        spinnerWeight?.let { state.userWeightKg = canonicalWeightKg() }
         spinnerAge?.let { state.userAge = it.value.toInt() }
         state.userIsMale = selectedIsMale
         spinnerHrRest?.let { state.userHrRest = it.value.toInt() }
@@ -2994,6 +3119,7 @@ class SettingsManager(
         sliderSlopeA = null
         sliderOffsetB = null
         tvCalibrationEquation = null
+        tvCalibrationOffsetLabel = null
         cachedCalibrationPoints = emptyList()
         checkFitUseStrydSpeed = null
         settingsHrZoneSlider = null

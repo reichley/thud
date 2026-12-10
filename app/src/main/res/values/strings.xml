@@ -8,9 +8,11 @@
     <string name="settings_calibration_degree_suffix">-degree regression, using the last</string>
     <string name="settings_calibration_runs_label">runs to auto-calibrate treadmill speed</string>
     <string name="settings_calibration_slope_label">Slope (a)</string>
-    <string name="settings_calibration_intercept_label">Offset (b)</string>
+    <string name="settings_calibration_intercept_label">Offset (b, %1$s)</string>
+    <string name="calibration_axis_treadmill">Treadmill (%1$s)</string>
+    <string name="calibration_axis_stryd">Stryd (%1$s)</string>
     <string name="settings_incline_adjustment_label">Incline Adjustment</string>
-    <string name="settings_incline_adjustment_hint">(treated as flat for elevation calc)</string>
+    <string name="settings_incline_adjustment_hint">(0 = console incline, unchanged)</string>
     <string name="settings_incline_power_coefficient_label">Incline Power Coefficient (0 = none, 1 = full)</string>
     <string name="btn_cancel">Cancel</string>
     <string name="btn_save">Save</string>
@@ -99,6 +101,7 @@
     <string name="settings_units_metric">Metric</string>
     <string name="settings_units_imperial">Imperial</string>
     <string name="unit_kg">kg</string>
+    <string name="unit_lb">lb</string>
 
     <string name="unit_seconds">s</string>
     <string name="unit_bpm">bpm</string>

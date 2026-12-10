@@ -4,6 +4,7 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 /**
  * Display unit system. Stored workouts, telemetry, and GlassOS stay in metric
@@ -43,6 +44,18 @@ object Units {
     const val KM_PER_MILE = 1.609344
     const val METERS_PER_FOOT = 0.3048
     const val METERS_PER_MILE = 1609.344
+    /** International avoirdupois pound. 1 lb = 0.45359237 kg exactly. */
+    const val KG_PER_LB = 0.45359237
+    /**
+     * Physical Start speed for a free run with no workout loaded.
+     * Metric and imperial are separate speeds, not the same number in each unit.
+     */
+    const val FREE_RUN_START_KPH = 3.0
+    const val FREE_RUN_START_MPH = 2.0
+
+    /** Manual calibration offset slider, stored as km/h. */
+    const val CALIBRATION_INTERCEPT_MIN_KPH = -5.0
+    const val CALIBRATION_INTERCEPT_MAX_KPH = 5.0
 
     /** Active system. Default metric so existing installs keep current behavior. */
     @Volatile
@@ -195,5 +208,98 @@ object Units {
             )
         }
         return values
+    }
+
+    fun kgToLb(kg: Double): Double = kg / KG_PER_LB
+
+    fun lbToKg(lb: Double): Double = lb * KG_PER_LB
+
+    fun toDisplayMass(kg: Double, system: UnitSystem = current): Double =
+        if (isImperial(system)) kgToLb(kg) else kg
+
+    /** User-entered mass (lb or kg) → canonical kilograms. */
+    fun displayMassToKg(displayMass: Double, system: UnitSystem = current): Double =
+        if (isImperial(system)) lbToKg(displayMass) else displayMass
+
+    fun massUnitLabel(system: UnitSystem = current): String =
+        if (isImperial(system)) "lb" else "kg"
+
+    /**
+     * Free-run speed commanded by the physical Start button, in km/h.
+     * Metric is [FREE_RUN_START_KPH]. Imperial is exactly [FREE_RUN_START_MPH]
+     * (2 × 1.609344 = 3.218688 km/h). The caller clamps the raw command to the console.
+     */
+    fun freeRunStartKph(system: UnitSystem = current): Double =
+        if (isImperial(system)) mphToKph(FREE_RUN_START_MPH) else FREE_RUN_START_KPH
+
+    /**
+     * Round a canonical km/h speed onto a step of the active unit (0.1 km/h or 0.1 mph).
+     * Imperial results are the exact km/h of that mph step, not a 0.1 km/h rounding.
+     * Metric uses the historical 0.1 km/h rounding.
+     */
+    fun quantizeToDisplayStep(kph: Double, step: Double = 0.1, system: UnitSystem = current): Double {
+        if (!kph.isFinite() || step <= 0.0) return kph
+        // 0.1 is not a binary fraction; keep the historical `* 10` rounding for that step.
+        val scale = if (step == 0.1) 10.0 else (1.0 / step).roundToInt().toDouble()
+        if (!isImperial(system)) {
+            return (kph * scale).roundToInt() / scale
+        }
+        val display = toDisplaySpeed(kph, system)
+        val rounded = (display * scale).roundToInt() / scale
+        return displaySpeedToKph(rounded, system)
+    }
+
+    /** Clamp a km/h command to the console range. In-range values are returned unchanged. */
+    fun clampKph(kph: Double, minKph: Double, maxKph: Double): Double {
+        val lo = minOf(minKph, maxKph)
+        val hi = maxOf(minKph, maxKph)
+        return when {
+            kph < lo -> lo
+            kph > hi -> hi
+            else -> kph
+        }
+    }
+
+    /**
+     * Manual calibration is `y = a·x + b` with both speeds in km/h.
+     * `a` is dimensionless, so it is the same in mph. The intercept is a speed.
+     */
+    fun linearInterceptToDisplay(interceptKph: Double, system: UnitSystem = current): Double =
+        toDisplaySpeed(interceptKph, system)
+
+    fun linearInterceptFromDisplay(interceptDisplay: Double, system: UnitSystem = current): Double =
+        displaySpeedToKph(interceptDisplay, system)
+
+    fun linearInterceptBounds(system: UnitSystem = current): Pair<Double, Double> =
+        Pair(
+            linearInterceptToDisplay(CALIBRATION_INTERCEPT_MIN_KPH, system),
+            linearInterceptToDisplay(CALIBRATION_INTERCEPT_MAX_KPH, system)
+        )
+
+    /**
+     * Rewrite polynomial coefficients so the same physical fit is expressed in the
+     * display speed unit. Stored model (x, y in km/h):
+     * `y = C0 + C1·x + C2·x² + C3·x³ + C4·sin(θ) + C5·x·sin(θ)`.
+     *
+     * With `k` = km per mile and mph = km/h / k:
+     * C0 and C4 scale by 1/k (speed offsets), C1 and C5 are unchanged,
+     * C2 scales by k, C3 scales by k².
+     */
+    fun polynomialCoefficientsToDisplay(
+        coefficientsKph: DoubleArray,
+        system: UnitSystem = current
+    ): DoubleArray {
+        if (!isImperial(system)) return coefficientsKph.copyOf()
+        val k = KM_PER_MILE
+        val c = DoubleArray(6)
+        for (i in 0 until minOf(6, coefficientsKph.size)) c[i] = coefficientsKph[i]
+        return doubleArrayOf(
+            c[0] / k,
+            c[1],
+            c[2] * k,
+            c[3] * k * k,
+            c[4] / k,
+            c[5]
+        )
     }
 }

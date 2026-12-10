@@ -1,7 +1,6 @@
 package io.github.avikulin.thud.domain.engine
 
 import android.util.Log
-import kotlin.math.roundToInt
 import io.github.avikulin.thud.data.entity.Workout
 import io.github.avikulin.thud.data.entity.WorkoutStep
 import io.github.avikulin.thud.data.repository.WorkoutRepository
@@ -11,6 +10,7 @@ import io.github.avikulin.thud.domain.model.DurationType
 import io.github.avikulin.thud.domain.model.EarlyEndCondition
 import io.github.avikulin.thud.domain.model.StepType
 import io.github.avikulin.thud.service.AdjustmentControllerState
+import io.github.avikulin.thud.util.Units
 import io.github.avikulin.thud.service.EnginePersistenceState
 import io.github.avikulin.thud.service.ServiceStateHolder
 import kotlinx.coroutines.CoroutineScope
@@ -1316,14 +1316,15 @@ class WorkoutExecutionEngine(
 
     /**
      * Compute the current base speed for a progression step.
-     * Returns speed rounded to 0.1 kph steps (treadmill resolution).
+     * Rounds to 0.1 of the active display unit (0.1 km/h, or 0.1 mph converted
+     * exactly back to km/h). The console clamp is applied when the speed is sent.
      * Uses time-based progress for TIME steps, distance-based for DISTANCE steps.
      */
     private fun computeProgressionBaseSpeed(step: ExecutionStep, progress: Double): Double {
         val start = step.paceTargetKph
         val end = step.paceEndTargetKph ?: return start
         val raw = start + (end - start) * progress.coerceIn(0.0, 1.0)
-        return (raw * 10).roundToInt() / 10.0  // Round to 0.1 kph
+        return Units.quantizeToDisplayStep(raw, 0.1)
     }
 
     /**

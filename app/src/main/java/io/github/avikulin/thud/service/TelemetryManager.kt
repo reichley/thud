@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import android.os.Looper
 import android.util.Log
 import com.ifit.glassos.workout.WorkoutState
+import io.github.avikulin.thud.util.InclineMapping
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -95,12 +96,11 @@ class TelemetryManager(
                         glassOsClient?.maxSpeedKph ?: 20.0
                     )
 
-                    // Get treadmill incline range and convert to effective incline (outdoor equivalent)
-                    // Effective incline = treadmill incline - adjustment
+                    // Effective incline = console incline - adjustment. Adjustment 0 is 1:1.
                     val treadmillMinIncline = glassOsClient?.minInclinePercent ?: -6.0
                     val treadmillMaxIncline = glassOsClient?.maxInclinePercent ?: 40.0
-                    val effectiveMinIncline = treadmillMinIncline - state.inclineAdjustment
-                    val effectiveMaxIncline = treadmillMaxIncline - state.inclineAdjustment
+                    val effectiveMinIncline = InclineMapping.toEffective(treadmillMinIncline, state.inclineAdjustment)
+                    val effectiveMaxIncline = InclineMapping.toEffective(treadmillMaxIncline, state.inclineAdjustment)
 
                     state.inclineValues = ServiceStateHolder.generateInclineValues(effectiveMinIncline, effectiveMaxIncline)
                     state.minSpeedKph = glassOsClient?.minSpeedKph ?: 1.6
@@ -194,11 +194,20 @@ class TelemetryManager(
      * Updates [ServiceStateHolder.targetAdjustedSpeedKph] for stable display/recording.
      */
     fun setTreadmillSpeed(adjustedKph: Double): Boolean {
-        state.targetAdjustedSpeedKph = adjustedKph
-        val treadmillKph = state.adjustedToRawSpeed(adjustedKph, state.currentRawInclinePercent)
+        val rawIncline = state.currentRawInclinePercent
+        val raw = state.adjustedToRawSpeed(adjustedKph, rawIncline)
+        val lo = minOf(state.minSpeedKph, state.maxSpeedKph)
+        val hi = maxOf(state.minSpeedKph, state.maxSpeedKph)
+        // In-range commands are unchanged. Out-of-range commands stay inside the console min/max.
+        val (adjusted, treadmillKph) = when {
+            raw < lo -> Pair(state.rawToAdjustedSpeed(lo, rawIncline), lo)
+            raw > hi -> Pair(state.rawToAdjustedSpeed(hi, rawIncline), hi)
+            else -> Pair(adjustedKph, raw)
+        }
+        state.targetAdjustedSpeedKph = adjusted
         lastCommandedRawSpeed = treadmillKph
         val success = glassOsClient?.setSpeed(treadmillKph) ?: false
-        Log.d(TAG, "Set speed: $adjustedKph kph (adjusted) -> $treadmillKph kph (treadmill): $success")
+        Log.d(TAG, "Set speed: $adjusted kph (adjusted) -> $treadmillKph kph (treadmill): $success")
         return success
     }
 
@@ -212,10 +221,13 @@ class TelemetryManager(
      * Sends incline FIRST, then compensated speed. The display uses [targetAdjustedSpeedKph]
      * (which doesn't change here), so transient telemetry mismatches are invisible to the user.
      *
-     * @param effectivePercent The effective incline (0% = flat outdoor equivalent)
+     * @param effectivePercent Incline to show and target. With adjustment 0 this is the console percent.
      */
     fun setTreadmillIncline(effectivePercent: Double): Boolean {
-        val newTreadmillPercent = effectivePercent + state.inclineAdjustment
+        val rawMin = state.minInclinePercent + state.inclineAdjustment
+        val rawMax = state.maxInclinePercent + state.inclineAdjustment
+        val requested = InclineMapping.toConsole(effectivePercent, state.inclineAdjustment)
+        val newTreadmillPercent = InclineMapping.clampToConsole(requested, rawMin, rawMax)
         val success = glassOsClient?.setIncline(newTreadmillPercent) ?: false
         compensateSpeedForInclineChange(newTreadmillPercent)
         Log.d(TAG, "Set incline: effective=$effectivePercent%, treadmill=$newTreadmillPercent%: $success")
@@ -252,9 +264,16 @@ class TelemetryManager(
             "currentRaw=${state.currentSpeedKph}, newRaw=$newRawSpeedKph, delta=$delta")
 
         if (delta > 0.01) {
-            lastCommandedRawSpeed = newRawSpeedKph
-            glassOsClient?.setSpeed(newRawSpeedKph)
-            Log.d(TAG, "Incline compensation APPLIED: raw speed ${state.currentSpeedKph} -> $newRawSpeedKph kph " +
+            val lo = minOf(state.minSpeedKph, state.maxSpeedKph)
+            val hi = maxOf(state.minSpeedKph, state.maxSpeedKph)
+            val clampedRaw = when {
+                newRawSpeedKph < lo -> lo
+                newRawSpeedKph > hi -> hi
+                else -> newRawSpeedKph
+            }
+            lastCommandedRawSpeed = clampedRaw
+            glassOsClient?.setSpeed(clampedRaw)
+            Log.d(TAG, "Incline compensation APPLIED: raw speed ${state.currentSpeedKph} -> $clampedRaw kph " +
                 "to maintain adjusted ${state.targetAdjustedSpeedKph} kph (incline -> $newRawInclinePercent%)")
         } else {
             Log.d(TAG, "Incline compensation NOT NEEDED: delta=$delta <= 0.01")
@@ -370,9 +389,8 @@ class TelemetryManager(
     }
 
     override fun onInclineUpdate(percent: Double) {
-        // Convert treadmill incline to effective incline (outdoor equivalent)
-        // e.g., if adjustment=1.0, treadmill 1% → effective 0%, treadmill 3% → effective 2%
-        val effectivePercent = percent - state.inclineAdjustment
+        // adjustment 0: the console percent is stored unchanged.
+        val effectivePercent = InclineMapping.toEffective(percent, state.inclineAdjustment)
         state.currentInclinePercent = effectivePercent
         listener?.onInclineUpdate(effectivePercent)
         listener?.onTelemetryUpdated()
