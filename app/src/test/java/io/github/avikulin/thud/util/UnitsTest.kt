@@ -176,14 +176,21 @@ class UnitsTest {
     }
 
     @Test
-    fun freeRunStartSpeedIsThreeOfTheActiveUnitAndClamped() {
-        assertEquals(3.0, Units.displaySpeedToKph(3.0, UnitSystem.METRIC), 0.0)
-        assertEquals(3.0, Units.commandKph(3.0, 1.6, 22.5, UnitSystem.METRIC), 0.0)
+    fun freeRunStartSpeedIsTwoMphOrThreeKphAndClamped() {
+        assertEquals(3.0, Units.FREE_RUN_START_KPH, 0.0)
+        assertEquals(2.0, Units.FREE_RUN_START_MPH, 0.0)
 
-        val imperial = Units.commandKph(3.0, 1.6, 22.5, UnitSystem.IMPERIAL)
-        assertEquals(3.0 * Units.KM_PER_MILE, imperial, 0.0)
-        assertEquals(22.5, Units.commandKph(30.0, 1.6, 22.5, UnitSystem.IMPERIAL), 0.0)
-        assertEquals(1.6, Units.commandKph(0.1, 1.6, 22.5, UnitSystem.IMPERIAL), 0.0)
+        val metric = Units.freeRunStartKph(UnitSystem.METRIC)
+        assertEquals(3.0, metric, 0.0)
+        assertEquals(3.0, Units.clampKph(metric, 1.6, 22.5), 0.0)
+
+        val imperial = Units.freeRunStartKph(UnitSystem.IMPERIAL)
+        assertEquals(2.0 * Units.KM_PER_MILE, imperial, 0.0)
+        assertEquals(3.218688, imperial, 1e-12)
+        assertEquals(imperial, Units.clampKph(imperial, 1.6, 22.5), 0.0)
+        // A console whose range does not include 2.0 mph still wins.
+        assertEquals(4.0, Units.clampKph(imperial, 4.0, 22.5), 0.0)
+        assertEquals(2.0, Units.clampKph(imperial, 0.8, 2.0), 0.0)
     }
 
     @Test

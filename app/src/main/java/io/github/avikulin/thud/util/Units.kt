@@ -46,6 +46,13 @@ object Units {
     const val METERS_PER_MILE = 1609.344
     /** International avoirdupois pound. 1 lb = 0.45359237 kg exactly. */
     const val KG_PER_LB = 0.45359237
+    /**
+     * Physical Start speed for a free run with no workout loaded.
+     * Metric and imperial are separate speeds, not the same number in each unit.
+     */
+    const val FREE_RUN_START_KPH = 3.0
+    const val FREE_RUN_START_MPH = 2.0
+
     /** Manual calibration offset slider, stored as km/h. */
     const val CALIBRATION_INTERCEPT_MIN_KPH = -5.0
     const val CALIBRATION_INTERCEPT_MAX_KPH = 5.0
@@ -216,6 +223,14 @@ object Units {
 
     fun massUnitLabel(system: UnitSystem = current): String =
         if (isImperial(system)) "lb" else "kg"
+
+    /**
+     * Free-run speed commanded by the physical Start button, in km/h.
+     * Metric is [FREE_RUN_START_KPH]. Imperial is exactly [FREE_RUN_START_MPH]
+     * (2 × 1.609344 = 3.218688 km/h). The caller clamps the raw command to the console.
+     */
+    fun freeRunStartKph(system: UnitSystem = current): Double =
+        if (isImperial(system)) mphToKph(FREE_RUN_START_MPH) else FREE_RUN_START_KPH
 
     /**
      * Round a canonical km/h speed onto a step of the active unit (0.1 km/h or 0.1 mph).

@@ -126,9 +126,6 @@ class HUDService : Service(),
         private const val NOTIFICATION_CHANNEL_ID = "HUD_SERVICE_CHANNEL"
         private const val NOTIFICATION_ID = 1
 
-        /** Free-run speed when the physical Start button begins a run. 3.0 of the active unit. */
-        private const val FREE_RUN_START_DISPLAY_SPEED = 3.0
-
         private val SANITIZE_REGEX = Regex("[^a-zA-Z0-9_-]")
         private val SCREENSHOT_DATE_FORMAT = java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", java.util.Locale.US)
 
@@ -2339,9 +2336,8 @@ class HUDService : Service(),
                 Log.d(TAG, "Treadmill RUNNING - starting free run")
                 chartManager.clearPlannedSegments()  // Reset to free run mode
                 startNewRun()
-                // 3.0 of the active unit (3.0 km/h or 3.0 mph), converted exactly to km/h.
-                // setTreadmillSpeed clamps the raw command to the console min/max.
-                telemetryManager.setTreadmillSpeed(Units.displaySpeedToKph(FREE_RUN_START_DISPLAY_SPEED))
+                // Metric: 3.0 km/h. Imperial: exactly 2.0 mph. setTreadmillSpeed clamps to the console.
+                telemetryManager.setTreadmillSpeed(Units.freeRunStartKph())
                 telemetryManager.setTreadmillIncline(0.0)  // 0% shown; adjustment applied on the way to GlassOS
             }
             else -> {
