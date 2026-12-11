@@ -13,9 +13,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import android.text.InputFilter
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.Toast
@@ -31,6 +31,7 @@ import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.SpeedCalibrationManager
 import io.github.avikulin.thud.util.UnitSystem
 import io.github.avikulin.thud.util.Units
+import io.github.avikulin.thud.util.UserProfileInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -322,10 +323,16 @@ class SettingsManager(
     private var cachedCalibrationPoints: List<SpeedCalibrationPoint> = emptyList()
     private var calibrationScope: CoroutineScope? = null
     private var spinnerInclineAdjustment: TouchSpinner? = null
-    private var spinnerWeight: TouchSpinner? = null
-    private var spinnerAge: TouchSpinner? = null
-    private var spinnerHrRest: TouchSpinner? = null
-    private var spinnerThresholdPace: TouchSpinner? = null
+    private var editWeight: EditText? = null
+    private var editAge: EditText? = null
+    private var editHrRest: EditText? = null
+    private var editThresholdPace: EditText? = null
+    private var weightSuffixView: TextView? = null
+    private var paceSuffixView: TextView? = null
+    /** Kilograms shown in the weight field, full precision so unit toggles do not drift. */
+    private var draftWeightKg: Double = 0.0
+    /** km/h shown in the LT-Pace field. Kept exact while the text shows M:SS. */
+    private var draftPaceKph: Double = 0.0
     private var buttonMale: Button? = null
     private var buttonFemale: Button? = null
     private var selectedIsMale: Boolean = true
@@ -728,8 +735,14 @@ class SettingsManager(
         settingsDialogView = container
 
         val dialogWidth = OverlayHelper.calculateWidth(state.screenWidth, dialogWidthFraction)
-        // Make dialog focusable so EditText fields can show keyboard (FIT Export tab)
-        val dialogParams = OverlayHelper.createOverlayParams(dialogWidth, focusable = true)
+        // Focusable overlay so EditText can take input. No FLAG_ALT_FOCUSABLE_IM:
+        // that flag tells the window manager this window does not use the IME, and
+        // LatinIME on the NordicTrack console then stays hidden. ADJUST_PAN keeps
+        // the tapped field above the keyboard. STATE_HIDDEN waits for a tap.
+        val dialogParams = OverlayHelper.createOverlayParams(dialogWidth, focusable = true).apply {
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+        }
         windowManager.addView(container, dialogParams)
 
         // Select first tab
@@ -740,6 +753,9 @@ class SettingsManager(
      * Select a tab by index.
      */
     private fun selectTab(index: Int) {
+        if (index != currentTabIndex) {
+            settingsDialogView?.let { OverlayHelper.hideSoftKeyboard(it) }
+        }
         currentTabIndex = index
 
         // Update tab button appearances
@@ -785,7 +801,6 @@ class SettingsManager(
         val inputPadding = service.resources.getDimensionPixelSize(R.dimen.dialog_input_padding)
         val rowSpacing = service.resources.getDimensionPixelSize(R.dimen.settings_row_spacing)
         val labelWidth = service.resources.getDimensionPixelSize(R.dimen.settings_label_width)
-        val spinnerWidth = service.resources.getDimensionPixelSize(R.dimen.settings_spinner_width)
         val sectionHeaderPadTop = service.resources.getDimensionPixelSize(R.dimen.settings_section_header_padding_top)
         val sectionHeaderSize = service.resources.getDimension(R.dimen.settings_section_header_size)
         val usernameInputWidth = service.resources.getDimensionPixelSize(R.dimen.settings_username_input_width)
@@ -793,6 +808,8 @@ class SettingsManager(
 
         val activeProfile = ProfileManager.getActiveProfile(service)
         val isGuest = activeProfile.id == ProfileManager.GUEST_PROFILE_ID
+        draftWeightKg = state.userWeightKg
+        draftPaceKph = state.thresholdPaceKph
 
         // Helper to create a single row with label and control
         fun createSettingsRow(labelText: String, control: View): LinearLayout {
@@ -858,11 +875,10 @@ class SettingsManager(
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 maxLines = 1
                 isSingleLine = true
-                imeOptions = EditorInfo.IME_ACTION_DONE
+                imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 setOnEditorActionListener { view, actionId, _ ->
                     if (actionId == EditorInfo.IME_ACTION_DONE) {
-                        val imm = service.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                        imm.hideSoftInputFromWindow(view.windowToken, 0)
+                        OverlayHelper.hideSoftKeyboard(view)
                         view.clearFocus()
                         true
                     } else false
@@ -873,6 +889,7 @@ class SettingsManager(
                 isEnabled = !isGuest
                 if (isGuest) setTextColor(secondaryColor)
             }
+            editUsername?.let { OverlayHelper.attachSoftKeyboard(it) }
             topRow.addView(editUsername)
 
             // PIN buttons (not for Guest)
@@ -958,19 +975,42 @@ class SettingsManager(
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
-            spinnerWeight = TouchSpinner(service).apply {
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+            val weightInput = createProfileInput(
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                imeAction = EditorInfo.IME_ACTION_NEXT,
+                suffixText = weightSuffix()
+            ) { field ->
+                draftWeightKg = UserProfileInput.parseWeightKg(
+                    field.text.toString(), draftUnitSystem, draftWeightKg
+                )
+                setFieldText(field, UserProfileInput.formatWeight(draftWeightKg, draftUnitSystem))
             }
-            applyWeightSpinner(spinnerWeight!!, state.userWeightKg)
-            leftColumn.addView(createSettingsRow(service.getString(R.string.settings_user_weight_label), spinnerWeight!!))
+            setFieldText(weightInput.edit, UserProfileInput.formatWeight(draftWeightKg, draftUnitSystem))
+            editWeight = weightInput.edit
+            weightSuffixView = weightInput.suffix
+            leftColumn.addView(createSettingsRow(
+                service.getString(R.string.settings_user_weight_label),
+                weightInput.view
+            ))
 
-            spinnerAge = TouchSpinner(service).apply {
-                minValue = 18.0; maxValue = 80.0; step = 1.0
-                format = TouchSpinner.Format.INTEGER; suffix = ""
-                value = state.userAge.toDouble()
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+            val ageInput = createProfileInput(
+                inputType = InputType.TYPE_CLASS_NUMBER,
+                imeAction = EditorInfo.IME_ACTION_NEXT,
+                suffixText = null
+            ) { field ->
+                setFieldText(
+                    field,
+                    UserProfileInput.formatAge(
+                        UserProfileInput.parseAge(field.text.toString(), state.userAge)
+                    )
+                )
             }
-            leftColumn.addView(createSettingsRow(service.getString(R.string.settings_user_age_label), spinnerAge!!))
+            setFieldText(ageInput.edit, UserProfileInput.formatAge(state.userAge))
+            editAge = ageInput.edit
+            leftColumn.addView(createSettingsRow(
+                service.getString(R.string.settings_user_age_label),
+                ageInput.view
+            ))
 
             val sexButtonContainer = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
             buttonMale = OverlayHelper.createStyledButton(service, service.getString(R.string.settings_sex_male)) {
@@ -991,22 +1031,47 @@ class SettingsManager(
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
-            spinnerHrRest = TouchSpinner(service).apply {
-                minValue = 30.0; maxValue = 100.0; step = 1.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = service.getString(R.string.unit_bpm)
-                value = state.userHrRest.toDouble()
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+            val hrRestInput = createProfileInput(
+                inputType = InputType.TYPE_CLASS_NUMBER,
+                imeAction = EditorInfo.IME_ACTION_NEXT,
+                suffixText = service.getString(R.string.unit_bpm)
+            ) { field ->
+                setFieldText(
+                    field,
+                    UserProfileInput.formatHeartRate(
+                        UserProfileInput.parseHeartRate(field.text.toString(), state.userHrRest)
+                    )
+                )
             }
-            rightColumn.addView(createSettingsRow(service.getString(R.string.settings_user_hr_rest_label), spinnerHrRest!!))
+            setFieldText(hrRestInput.edit, UserProfileInput.formatHeartRate(state.userHrRest))
+            editHrRest = hrRestInput.edit
+            rightColumn.addView(createSettingsRow(
+                service.getString(R.string.settings_user_hr_rest_label),
+                hrRestInput.view
+            ))
 
-            spinnerThresholdPace = TouchSpinner(service).apply {
-                step = 5.0
-                format = TouchSpinner.Format.PACE_MMSS
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+            val paceInput = createProfileInput(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+                imeAction = EditorInfo.IME_ACTION_DONE,
+                suffixText = Units.paceSuffix(draftUnitSystem)
+            ) { field ->
+                draftPaceKph = UserProfileInput.parsePaceKph(
+                    field.text.toString(), draftUnitSystem, draftPaceKph
+                )
+                setFieldText(field, UserProfileInput.formatPace(draftPaceKph, draftUnitSystem))
             }
-            applyPaceSpinner(spinnerThresholdPace!!, state.thresholdPaceKph)
-            rightColumn.addView(createSettingsRow(service.getString(R.string.settings_threshold_pace_label), spinnerThresholdPace!!))
+            setFieldText(paceInput.edit, UserProfileInput.formatPace(draftPaceKph, draftUnitSystem))
+            editThresholdPace = paceInput.edit
+            paceSuffixView = paceInput.suffix
+            rightColumn.addView(createSettingsRow(
+                service.getString(R.string.settings_threshold_pace_label),
+                paceInput.view
+            ))
+
+            wireProfileIme(editWeight, editAge)
+            wireProfileIme(editAge, editHrRest)
+            wireProfileIme(editHrRest, editThresholdPace)
+            wireProfileIme(editThresholdPace, null)
 
             columnsContainer.addView(rightColumn)
             addView(columnsContainer)
@@ -1034,6 +1099,106 @@ class SettingsManager(
     }
 
     /**
+     * Body Weight, Age, Resting HR, and LT-Pace. The box is 25% larger than the
+     * drag spinner it replaced. A unit suffix, when present, is drawn inside
+     * the box and is not part of the editable text.
+     */
+    private fun createProfileInput(
+        inputType: Int,
+        imeAction: Int,
+        suffixText: String?,
+        onCommit: (EditText) -> Unit
+    ): ProfileInput {
+        val resources = service.resources
+        val textColor = ContextCompat.getColor(service, R.color.text_primary)
+        val textSize = resources.getDimension(R.dimen.settings_profile_input_text_size)
+        val pad = resources.getDimensionPixelSize(R.dimen.dialog_input_padding)
+        val width = resources.getDimensionPixelSize(R.dimen.settings_profile_input_width)
+        val height = resources.getDimensionPixelSize(R.dimen.settings_profile_input_height)
+
+        val edit = EditText(service).apply {
+            this.inputType = inputType
+            imeOptions = imeAction or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize)
+            background = null
+            includeFontPadding = false
+            setPadding(pad, 0, if (suffixText == null) pad else 0, 0)
+            gravity = if (suffixText == null) {
+                Gravity.CENTER
+            } else {
+                Gravity.CENTER_VERTICAL or Gravity.END
+            }
+            maxLines = 1
+            isSingleLine = true
+            minEms = 0
+            minimumWidth = 0
+            minimumHeight = 0
+            filters = arrayOf(InputFilter.LengthFilter(16))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        var suffixView: TextView? = null
+        val box = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ContextCompat.getDrawable(service, R.drawable.settings_profile_input_bg)
+            layoutParams = LinearLayout.LayoutParams(width, height)
+            addView(edit)
+            if (suffixText != null) {
+                val suffix = TextView(service).apply {
+                    text = suffixText
+                    setTextColor(textColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize)
+                    includeFontPadding = false
+                    setPadding(0, 0, pad, 0)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                }
+                suffixView = suffix
+                addView(suffix)
+            }
+        }
+
+        OverlayHelper.attachSoftKeyboard(edit) { hasFocus ->
+            if (!hasFocus) onCommit(edit)
+        }
+        return ProfileInput(box, edit, suffixView)
+    }
+
+    private fun wireProfileIme(edit: EditText?, next: EditText?) {
+        edit?.setOnEditorActionListener { view, actionId, _ ->
+            when (actionId) {
+                EditorInfo.IME_ACTION_NEXT -> {
+                    if (next != null) next.requestFocus() else view.clearFocus()
+                    true
+                }
+                EditorInfo.IME_ACTION_DONE -> {
+                    view.clearFocus()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun setFieldText(edit: EditText, text: String) {
+        if (edit.text.toString() == text) return
+        edit.setText(text)
+        if (edit.hasFocus()) {
+            edit.setSelection(edit.text.length)
+        }
+    }
+
+    private class ProfileInput(
+        val view: LinearLayout,
+        val edit: EditText,
+        val suffix: TextView?
+    )
+
+    /**
      * Update sex button selection visuals and track selected value.
      */
     private fun updateSexSelection(isMale: Boolean) {
@@ -1057,9 +1222,9 @@ class SettingsManager(
     }
 
     /**
-     * Switch the draft unit system inside the open dialog. Re-expresses pace and
-     * speed spinners. Does not command the belt; that waits until Save, and Save
-     * only writes preferences.
+     * Switch the draft unit system inside the open dialog. Re-expresses weight,
+     * LT-pace, and the speed spinners. Does not command the belt; that waits
+     * until Save, and Save only writes preferences.
      */
     private fun selectUnitSystem(system: UnitSystem) {
         if (system == draftUnitSystem) return
@@ -1067,19 +1232,6 @@ class SettingsManager(
         draftUnitSystem = system
         updateUnitButtons()
         reexpressUnitSpinners(previous)
-    }
-
-    private fun applyPaceSpinner(spinner: TouchSpinner, kph: Double) {
-        val seconds = Units.paceSecondsFromKph(kph, draftUnitSystem).toDouble().coerceAtLeast(1.0)
-        val fast = Units.paceSecondsFromKph(20.0, draftUnitSystem).toDouble()
-        val slow = Units.paceSecondsFromKph(6.0, draftUnitSystem).toDouble()
-        spinner.minValue = 1.0
-        spinner.maxValue = 100000.0
-        spinner.suffix = Units.paceSuffix(draftUnitSystem)
-        spinner.value = seconds
-        spinner.minValue = minOf(fast, seconds)
-        spinner.maxValue = maxOf(slow, seconds)
-        spinner.invalidate()
     }
 
     /**
@@ -1113,23 +1265,13 @@ class SettingsManager(
     }
 
     private fun reexpressUnitSpinners(from: UnitSystem) {
-        spinnerThresholdPace?.let { spinner ->
-            val shown = spinner.value.toInt()
-            val expected = Units.paceSecondsFromKph(state.thresholdPaceKph, from)
-            val kph = if (shown == expected) {
-                state.thresholdPaceKph
-            } else {
-                Units.kphFromPaceSeconds(shown, from)
-            }
-            applyPaceSpinner(spinner, kph)
-        }
+        reexpressProfileFields(from)
         reexpressSpeed(spinnerHrSpeedAdj, state.hrSpeedAdjustmentKph, from, 0.1, 1.0, 0.1)
         reexpressSpeed(spinnerHrSpeedUrgentAdj, state.hrSpeedUrgentAdjustmentKph, from, 0.2, 2.0, 0.1)
         reexpressSpeed(spinnerHrMaxSpeedAdj, state.hrMaxSpeedAdjustmentKph, from, 1.0, 5.0, 0.5)
         reexpressSpeed(spinnerPowerSpeedAdj, state.powerSpeedAdjustmentKph, from, 0.1, 1.0, 0.1)
         reexpressSpeed(spinnerPowerSpeedUrgentAdj, state.powerSpeedUrgentAdjustmentKph, from, 0.2, 2.0, 0.1)
         reexpressSpeed(spinnerPowerMaxSpeedAdj, state.powerMaxSpeedAdjustmentKph, from, 1.0, 5.0, 0.5)
-        reexpressWeight(from)
         reexpressIntercept(from)
         updateCalibrationOffsetLabel()
         refreshCalibrationDisplay()
@@ -1140,41 +1282,24 @@ class SettingsManager(
             if (draftUnitSystem == UnitSystem.IMPERIAL) R.string.unit_lb else R.string.unit_kg
         )
 
-    /** Body weight stays in kilograms. The spinner shows kg or lb. */
-    private fun applyWeightSpinner(spinner: TouchSpinner, kg: Double) {
-        val shown = Units.toDisplayMass(kg, draftUnitSystem)
-        val minMass = Units.toDisplayMass(40.0, draftUnitSystem)
-        val maxMass = Units.toDisplayMass(150.0, draftUnitSystem)
-        spinner.minValue = -1e9
-        spinner.maxValue = 1e9
-        spinner.step = 0.1
-        spinner.format = TouchSpinner.Format.DECIMAL
-        spinner.suffix = " ${massSuffix()}"
-        spinner.value = shown
-        spinner.minValue = minOf(minMass, shown)
-        spinner.maxValue = maxOf(maxMass, shown)
-        spinner.invalidate()
-    }
+    /** Leading space matches the old spinner, which drew "154.3 lb". */
+    private fun weightSuffix(): String = " ${massSuffix()}"
 
-    private fun reexpressWeight(from: UnitSystem) {
-        val spinner = spinnerWeight ?: return
-        val expected = Units.toDisplayMass(state.userWeightKg, from)
-        val kg = if (abs(spinner.value - expected) < 1e-4) {
-            state.userWeightKg
-        } else {
-            Units.displayMassToKg(spinner.value, from)
+    /**
+     * Re-read weight and LT-Pace in the unit being left, then show them in the
+     * unit just selected. Unedited text keeps the exact stored kg / km/h.
+     */
+    private fun reexpressProfileFields(from: UnitSystem) {
+        editWeight?.let { field ->
+            draftWeightKg = UserProfileInput.parseWeightKg(field.text.toString(), from, draftWeightKg)
+            setFieldText(field, UserProfileInput.formatWeight(draftWeightKg, draftUnitSystem))
         }
-        applyWeightSpinner(spinner, kg)
-    }
-
-    private fun canonicalWeightKg(): Double {
-        val spinner = spinnerWeight ?: return state.userWeightKg
-        val expected = Units.toDisplayMass(state.userWeightKg, draftUnitSystem)
-        return if (abs(spinner.value - expected) < 1e-4) {
-            state.userWeightKg
-        } else {
-            Units.displayMassToKg(spinner.value, draftUnitSystem)
+        weightSuffixView?.text = weightSuffix()
+        editThresholdPace?.let { field ->
+            draftPaceKph = UserProfileInput.parsePaceKph(field.text.toString(), from, draftPaceKph)
+            setFieldText(field, UserProfileInput.formatPace(draftPaceKph, draftUnitSystem))
         }
+        paceSuffixView?.text = Units.paceSuffix(draftUnitSystem)
     }
 
     /** Offset slider shows km/h or mph. The stored intercept stays km/h. Slope is unitless. */
@@ -2884,19 +3009,30 @@ class SettingsManager(
             Log.d(TAG, "Incline power coefficient saved: ${state.inclinePowerCoefficient}")
         }
 
-        // Save user profile from spinners
-        spinnerWeight?.let { state.userWeightKg = canonicalWeightKg() }
-        spinnerAge?.let { state.userAge = it.value.toInt() }
+        // Save user profile from the text fields. Unreadable text keeps the
+        // previous value; out-of-range text is clamped to the old spinner bounds.
+        editWeight?.let { field ->
+            draftWeightKg = UserProfileInput.parseWeightKg(
+                field.text.toString(), draftUnitSystem, draftWeightKg
+            )
+            state.userWeightKg = draftWeightKg
+        }
+        editAge?.let { field ->
+            state.userAge = UserProfileInput.parseAge(field.text.toString(), state.userAge)
+        }
         state.userIsMale = selectedIsMale
-        spinnerHrRest?.let { state.userHrRest = it.value.toInt() }
-        spinnerThresholdPace?.let {
-            val paceSeconds = it.value.toInt()
-            val expected = Units.paceSecondsFromKph(state.thresholdPaceKph, draftUnitSystem)
-            if (paceSeconds != expected) {
-                val kph = Units.kphFromPaceSeconds(paceSeconds, draftUnitSystem)
-                Log.d(TAG, "Saving thresholdPace: spinner=${it.value} paceSeconds=$paceSeconds → kph=$kph")
-                state.thresholdPaceKph = kph
+        editHrRest?.let { field ->
+            state.userHrRest = UserProfileInput.parseHeartRate(field.text.toString(), state.userHrRest)
+        }
+        editThresholdPace?.let { field ->
+            val previous = state.thresholdPaceKph
+            draftPaceKph = UserProfileInput.parsePaceKph(
+                field.text.toString(), draftUnitSystem, draftPaceKph
+            )
+            if (draftPaceKph != previous) {
+                Log.d(TAG, "Saving thresholdPace: text=${field.text} → kph=$draftPaceKph")
             }
+            state.thresholdPaceKph = draftPaceKph
         }
 
         // Save LTHR and FTP from Zones tab
@@ -3103,6 +3239,7 @@ class SettingsManager(
     fun removeDialog() {
         dismissDeleteUserDialog()
         settingsDialogView?.let {
+            OverlayHelper.hideSoftKeyboard(it)
             try {
                 windowManager.removeView(it)
             } catch (e: Exception) {
@@ -3138,10 +3275,12 @@ class SettingsManager(
 
         // Clean up dynamics/user tab controls
         editUsername = null
-        spinnerWeight = null
-        spinnerAge = null
-        spinnerHrRest = null
-        spinnerThresholdPace = null
+        editWeight = null
+        editAge = null
+        editHrRest = null
+        editThresholdPace = null
+        weightSuffixView = null
+        paceSuffixView = null
         buttonMale = null
         buttonFemale = null
         buttonMetric = null
