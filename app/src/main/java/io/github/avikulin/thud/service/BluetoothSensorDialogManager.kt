@@ -26,11 +26,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.R
-import java.util.UUID
+import io.github.avikulin.thud.util.TymewearProtocol
 
 /**
  * Manages the unified Bluetooth sensors dialog overlay.
- * Shows status and controls for both HR sensor and Stryd foot pod.
+ * Shows status and controls for HR sensors, the Stryd foot pod, and a Tymewear Vital Pro.
  * Provides unified scanning for all compatible BLE devices.
  */
 class BluetoothSensorDialogManager(
@@ -38,17 +38,13 @@ class BluetoothSensorDialogManager(
     private val windowManager: WindowManager,
     private val state: ServiceStateHolder,
     private val hrSensorManager: HrSensorManager,
-    private val strydManager: StrydManager
+    private val strydManager: StrydManager,
+    private val tymewearManager: TymewearManager
 ) {
     companion object {
         private const val TAG = "BluetoothSensorDialogMgr"
         private const val STATUS_REFRESH_INTERVAL_MS = 1000L
         private const val SCAN_TIMEOUT_MS = 15000L
-
-        // BLE Service UUIDs for device identification
-        val HEART_RATE_SERVICE: UUID = UUID.fromString("0000180d-0000-1000-8000-00805f9b34fb")
-        val CYCLING_POWER_SERVICE: UUID = UUID.fromString("00001818-0000-1000-8000-00805f9b34fb")
-        val RSC_SERVICE: UUID = UUID.fromString("00001814-0000-1000-8000-00805f9b34fb")
     }
 
     private var dialogView: LinearLayout? = null
@@ -99,6 +95,7 @@ class BluetoothSensorDialogManager(
         // Request fresh battery levels from connected devices
         hrSensorManager.refreshBatteryLevel()
         strydManager.refreshBatteryLevel()
+        tymewearManager.refreshBatteryLevel()
 
         updateStatus()
         startStatusRefresh()
@@ -246,6 +243,9 @@ class BluetoothSensorDialogManager(
         if (state.strydConnected) {
             strydManager.getConnectedDeviceMac()?.let { reconnectingMacs.remove(it) }
         }
+        if (state.tymeConnected) {
+            tymewearManager.getConnectedDeviceMac()?.let { reconnectingMacs.remove(it) }
+        }
 
         if (savedDevices.isEmpty()) {
             val noSavedText = TextView(service).apply {
@@ -263,6 +263,8 @@ class BluetoothSensorDialogManager(
                 SensorDeviceType.HR_SENSOR -> hrSensorManager.isConnected(device.mac)
                 SensorDeviceType.FOOT_POD -> state.strydConnected &&
                     strydManager.getConnectedDeviceName() == device.name
+                SensorDeviceType.BREATHING -> state.tymeConnected &&
+                    tymewearManager.getConnectedDeviceMac() == device.mac
             }
         }
 
@@ -272,13 +274,14 @@ class BluetoothSensorDialogManager(
         }
 
         // Show reconnect all button if no devices are connected but we have saved devices
-        val anyConnected = hrSensorManager.isAnyConnected || state.strydConnected
+        val anyConnected = hrSensorManager.isAnyConnected || state.strydConnected || state.tymeConnected
         if (!anyConnected && savedDevices.isNotEmpty()) {
             val reconnectBtn = OverlayHelper.createStyledButton(service, service.getString(R.string.btn_reconnect_all)) {
                 // Mark all devices as reconnecting
                 savedDevices.forEach { reconnectingMacs.add(it.mac) }
                 hrSensorManager.reconnect()
                 strydManager.reconnect()
+                tymewearManager.reconnect()
                 updateStatus()
             }
             reconnectBtn.layoutParams = LinearLayout.LayoutParams(
@@ -301,6 +304,8 @@ class BluetoothSensorDialogManager(
             SensorDeviceType.HR_SENSOR -> hrSensorManager.isConnected(device.mac)
             SensorDeviceType.FOOT_POD -> state.strydConnected &&
                 strydManager.getConnectedDeviceName() == device.name
+            SensorDeviceType.BREATHING -> state.tymeConnected &&
+                tymewearManager.getConnectedDeviceMac() == device.mac
         }
 
         return LinearLayout(service).apply {
@@ -313,7 +318,7 @@ class BluetoothSensorDialogManager(
 
             // Type icon (greyed out if not connected)
             val typeIcon = TextView(service).apply {
-                text = if (device.type == SensorDeviceType.HR_SENSOR) "❤" else "👟"
+                text = sensorIcon(device.type)
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, service.resources.getDimension(R.dimen.dialog_item_text_size))
                 alpha = if (isConnected) 1.0f else 0.4f
             }
@@ -347,14 +352,22 @@ class BluetoothSensorDialogManager(
                         val lastDataTime = when (device.type) {
                             SensorDeviceType.HR_SENSOR -> formatLastDataTime(hrSensorManager.getLastDataTimestamp(device.mac))
                             SensorDeviceType.FOOT_POD -> formatLastDataTime(strydManager.lastDataTimestampMs)
+                            SensorDeviceType.BREATHING -> formatLastDataTime(tymewearManager.lastDataTimestampMs)
                         }
                         val currentValue = when (device.type) {
                             SensorDeviceType.HR_SENSOR -> "${state.connectedHrSensors[device.mac]?.second ?: 0} bpm"
                             SensorDeviceType.FOOT_POD -> "${strydManager.getCurrentPower()} W"
+                            SensorDeviceType.BREATHING -> service.getString(
+                                R.string.bt_tymewear_live,
+                                state.tymeBreathRateBrpm,
+                                state.tymeTidalVolume,
+                                state.tymeMinuteVolume
+                            )
                         }
                         val batteryLevel = when (device.type) {
                             SensorDeviceType.HR_SENSOR -> formatBatteryLevel(hrSensorManager.getBatteryLevel(device.mac))
                             SensorDeviceType.FOOT_POD -> formatBatteryLevel(strydManager.batteryLevelPercent)
+                            SensorDeviceType.BREATHING -> formatBatteryLevel(tymewearManager.batteryLevelPercent)
                         }
                         val batteryPart = if (batteryLevel != null) " | $batteryLevel" else ""
                         val rrPart = if (device.type == SensorDeviceType.HR_SENSOR && hrSensorManager.hasRrCapability(device.mac)) " | RR" else ""
@@ -374,6 +387,7 @@ class BluetoothSensorDialogManager(
                     when (device.type) {
                         SensorDeviceType.HR_SENSOR -> hrSensorManager.disconnect(device.mac)
                         SensorDeviceType.FOOT_POD -> strydManager.disconnect()
+                        SensorDeviceType.BREATHING -> tymewearManager.disconnect()
                     }
                     updateStatus()
                 }
@@ -399,6 +413,10 @@ class BluetoothSensorDialogManager(
                             strydManager.disconnect()
                             strydManager.connectToDeviceByMac(device.mac)
                         }
+                        SensorDeviceType.BREATHING -> {
+                            tymewearManager.disconnect()
+                            tymewearManager.connectToDeviceByMac(device.mac)
+                        }
                     }
                     updateStatus()
                 }
@@ -411,6 +429,7 @@ class BluetoothSensorDialogManager(
                 when (device.type) {
                     SensorDeviceType.HR_SENSOR -> hrSensorManager.forgetDevice(device.mac)
                     SensorDeviceType.FOOT_POD -> strydManager.forgetDevice(device.mac)
+                    SensorDeviceType.BREATHING -> tymewearManager.forgetDevice(device.mac)
                 }
                 updateStatus()
             }
@@ -561,6 +580,14 @@ class BluetoothSensorDialogManager(
         return if (percent >= 0) "$percent%" else null
     }
 
+    private fun sensorIcon(type: SensorDeviceType): String {
+        return when (type) {
+            SensorDeviceType.HR_SENSOR -> "❤"
+            SensorDeviceType.FOOT_POD -> "👟"
+            SensorDeviceType.BREATHING -> "💨"
+        }
+    }
+
     // ==================== Unified BLE Scanning ====================
 
     /**
@@ -591,9 +618,10 @@ class BluetoothSensorDialogManager(
 
         // Build scan filters for all supported services
         val scanFilters = listOf(
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(HEART_RATE_SERVICE)).build(),
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(CYCLING_POWER_SERVICE)).build(),
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(RSC_SERVICE)).build()
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(BleSensorClassifier.HEART_RATE_SERVICE)).build(),
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(BleSensorClassifier.CYCLING_POWER_SERVICE)).build(),
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(BleSensorClassifier.RSC_SERVICE)).build(),
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(TymewearProtocol.SERVICE_UUID)).build()
         )
 
         val scanSettings = ScanSettings.Builder()
@@ -654,14 +682,10 @@ class BluetoothSensorDialogManager(
                 return
             }
 
-            // Determine device type from advertised services
+            // Tymewear is classified by its service UUID and/or a TYME- name, ahead of RSC.
             val serviceUuids = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
-            val deviceType = when {
-                serviceUuids.contains(HEART_RATE_SERVICE) -> SensorDeviceType.HR_SENSOR
-                serviceUuids.contains(CYCLING_POWER_SERVICE) -> SensorDeviceType.FOOT_POD
-                serviceUuids.contains(RSC_SERVICE) -> SensorDeviceType.FOOT_POD
-                else -> return  // Unknown device type, skip
-            }
+            val advertisedName = device.name ?: result.scanRecord?.deviceName
+            val deviceType = BleSensorClassifier.classify(serviceUuids, advertisedName) ?: return
 
             discoveredDevices[address] = Pair(device, deviceType)
             Log.d(TAG, "Discovered ${deviceType.name}: ${device.name ?: "Unknown"} ($address)")
@@ -701,7 +725,7 @@ class BluetoothSensorDialogManager(
 
         // Type icon
         val typeIcon = TextView(service).apply {
-            text = if (deviceType == SensorDeviceType.HR_SENSOR) "❤" else "👟"
+            text = sensorIcon(deviceType)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, service.resources.getDimension(R.dimen.dialog_item_text_size))
         }
         row.addView(typeIcon)
@@ -740,6 +764,10 @@ class BluetoothSensorDialogManager(
             SensorDeviceType.FOOT_POD -> {
                 Log.d(TAG, "Connecting to foot pod: ${device.name}")
                 strydManager.connectToDevice(device)
+            }
+            SensorDeviceType.BREATHING -> {
+                Log.d(TAG, "Connecting to Tymewear: ${device.name}")
+                tymewearManager.connectToDevice(device)
             }
         }
 

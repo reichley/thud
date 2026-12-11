@@ -18,8 +18,11 @@ import java.util.*
  * Exports workout data to Garmin FIT format files.
  * Files are saved to Downloads/tHUD folder using MediaStore for Android 10+ compatibility.
  * Files are accessible to other apps for manual upload to Garmin Connect.
+ *
+ * [context] is null only when a unit test encodes a FIT file directly. Saving to
+ * MediaStore throws if it is missing.
  */
-class FitFileExporter(private val context: Context) {
+class FitFileExporter(private val context: Context?) {
 
     /**
      * Result of a successful FIT export, containing both the display path
@@ -73,6 +76,30 @@ class FitFileExporter(private val context: Context) {
         val calibrationInclineMaxPercent: Double = 0.0
     )
 
+    /**
+     * Tymewear developer fields. Application id and field numbers match a real Forerunner 970 file.
+     * Descriptions have no FIT scale or offset.
+     */
+    private data class TymewearDevFields(
+        val devDataIdMesg: DeveloperDataIdMesg,
+        val timestampFieldDesc: FieldDescriptionMesg,
+        val breathRateFieldDesc: FieldDescriptionMesg,
+        val tidalVolumeFieldDesc: FieldDescriptionMesg,
+        val minuteVolumeFieldDesc: FieldDescriptionMesg,
+        val lapMinuteVolumeFieldDesc: FieldDescriptionMesg,
+        val sessionIdFieldDesc: FieldDescriptionMesg,
+        val deviceId: String
+    )
+
+    /**
+     * alphaHRV `Alpha1` record field (float32, unscaled). Separate from tHUD's per-sensor
+     * DFA developer fields so Intervals.icu and Runalyze can map it.
+     */
+    private data class AlphaHrvDevFields(
+        val devDataIdMesg: DeveloperDataIdMesg,
+        val alpha1FieldDesc: FieldDescriptionMesg
+    )
+
     companion object {
         private const val TAG = "FitFileExporter"
         private const val MIME_TYPE = "application/octet-stream"
@@ -111,6 +138,32 @@ class FitFileExporter(private val context: Context) {
         // tHUD Speed Calibration developer fields
         private const val THUD_FIELD_RAW_TREADMILL_SPEED: Short = 0   // Raw treadmill speed (m/s * 1000)
         private const val THUD_FIELD_CALIBRATED_SPEED: Short = 1      // Calibrated treadmill speed (m/s * 1000)
+
+        // Tymewear developer data. Raw bytes of d3a41749-4ab1-42b4-a4a2-fa3508bc8c82.
+        // Do not derive these from UUID.mostSignificantBits — that swaps endianness.
+        private val TYMEWEAR_APP_UUID_BYTES = byteArrayOf(
+            0xD3.toByte(), 0xA4.toByte(), 0x17, 0x49,
+            0x4A, 0xB1.toByte(), 0x42, 0xB4.toByte(),
+            0xA4.toByte(), 0xA2.toByte(), 0xFA.toByte(), 0x35,
+            0x08, 0xBC.toByte(), 0x8C.toByte(), 0x82.toByte()
+        )
+        private const val TYMEWEAR_APP_VERSION = 101L
+        private const val TYME_FIELD_TIMESTAMP: Short = 1
+        private const val TYME_FIELD_BREATH_RATE: Short = 2
+        private const val TYME_FIELD_TIDAL_VOLUME: Short = 3
+        private const val TYME_FIELD_MINUTE_VOLUME: Short = 4
+        private const val TYME_FIELD_LAP_MINUTE_VOLUME: Short = 5
+        private const val TYME_FIELD_SESSION_ID: Short = 0
+
+        // alphaHRV developer data. Raw bytes of 1a69b10a-1d31-4afe-a32f-6a579ae20d9f.
+        private val ALPHAHVR_APP_UUID_BYTES = byteArrayOf(
+            0x1A, 0x69, 0xB1.toByte(), 0x0A,
+            0x1D, 0x31, 0x4A, 0xFE.toByte(),
+            0xA3.toByte(), 0x2F, 0x6A, 0x57,
+            0x9A.toByte(), 0xE2.toByte(), 0x0D, 0x9F.toByte()
+        )
+        private const val ALPHAHVR_APP_VERSION = 173L
+        private const val ALPHAHVR_FIELD_ALPHA1: Short = 0
 
         private val SANITIZE_REGEX = Regex("[^a-zA-Z0-9_-]")
         private val FILENAME_DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
@@ -154,7 +207,9 @@ class FitFileExporter(private val context: Context) {
         speedCalibrationB: Double = 0.0,
         polynomialCoefficients: DoubleArray? = null,
         calibrationInclineMinPercent: Double = 0.0,
-        calibrationInclineMaxPercent: Double = 0.0
+        calibrationInclineMaxPercent: Double = 0.0,
+        tymewearId: String = "",
+        activeDfaSensorMac: String = ""
     ): FitExportResult? {
         if (workoutData.isEmpty()) {
             Log.w(TAG, "No workout data to export")
@@ -174,7 +229,8 @@ class FitFileExporter(private val context: Context) {
                 fitManufacturer, fitProductId, fitDeviceSerial, fitSoftwareVersion,
                 hrSensors, rrIntervals,
                 paceCoefficient, speedCalibrationB, polynomialCoefficients,
-                calibrationInclineMinPercent, calibrationInclineMaxPercent
+                calibrationInclineMinPercent, calibrationInclineMaxPercent,
+                tymewearId, activeDfaSensorMac
             )
             Log.i(TAG, "FIT file exported: ${result.displayPath} (useStrydSpeed=$useStrydSpeed)")
             result
@@ -247,20 +303,23 @@ class FitFileExporter(private val context: Context) {
         speedCalibrationB: Double = 0.0,
         polynomialCoefficients: DoubleArray? = null,
         calibrationInclineMinPercent: Double = 0.0,
-        calibrationInclineMaxPercent: Double = 0.0
+        calibrationInclineMaxPercent: Double = 0.0,
+        tymewearId: String = "",
+        activeDfaSensorMac: String = ""
     ): FitExportResult {
         // Create temp file for FIT SDK (it requires a File, not OutputStream)
-        val tempFile = FileExportHelper.getTempFile(context, filename)
+        val appContext = context ?: throw IllegalStateException("FIT export requires a Context")
+        val tempFile = FileExportHelper.getTempFile(appContext, filename)
         try {
             // Write FIT file to temp location
-            writeFitFile(tempFile, workoutData, workoutName, startTimeMs, userHrRest, userLthr, userFtpWatts, thresholdPaceKph, pauseEvents, executionSteps, originalSteps, fitManufacturer, fitProductId, fitDeviceSerial, fitSoftwareVersion, hrSensors, rrIntervals, paceCoefficient, speedCalibrationB, polynomialCoefficients, calibrationInclineMinPercent, calibrationInclineMaxPercent)
+            writeFitFile(tempFile, workoutData, workoutName, startTimeMs, userHrRest, userLthr, userFtpWatts, thresholdPaceKph, pauseEvents, executionSteps, originalSteps, fitManufacturer, fitProductId, fitDeviceSerial, fitSoftwareVersion, hrSensors, rrIntervals, paceCoefficient, speedCalibrationB, polynomialCoefficients, calibrationInclineMinPercent, calibrationInclineMaxPercent, tymewearId, activeDfaSensorMac)
 
             // Read bytes before saving to MediaStore (for Garmin Connect upload)
             val fitData = tempFile.readBytes()
 
             // Copy to MediaStore Downloads using shared helper
             val displayPath = FileExportHelper.saveToDownloads(
-                context = context,
+                context = appContext,
                 sourceFile = tempFile,
                 filename = filename,
                 mimeType = MIME_TYPE
@@ -280,29 +339,31 @@ class FitFileExporter(private val context: Context) {
     /**
      * Write FIT file with all required messages.
      */
-    private fun writeFitFile(
+    internal fun writeFitFile(
         file: File,
         workoutData: List<WorkoutDataPoint>,
         workoutName: String,
         startTimeMs: Long,
-        userHrRest: Int,
-        userLthr: Int,
-        userFtpWatts: Int,
-        thresholdPaceKph: Double,
-        pauseEvents: List<PauseEvent>,
-        executionSteps: List<ExecutionStep>?,
-        originalSteps: List<WorkoutStep>?,
-        fitManufacturer: Int,
-        fitProductId: Int,
-        fitDeviceSerial: Long,
-        fitSoftwareVersion: Int,
+        userHrRest: Int = 45,
+        userLthr: Int = 170,
+        userFtpWatts: Int = 305,
+        thresholdPaceKph: Double = 12.0,
+        pauseEvents: List<PauseEvent> = emptyList(),
+        executionSteps: List<ExecutionStep>? = null,
+        originalSteps: List<WorkoutStep>? = null,
+        fitManufacturer: Int = DEFAULT_MANUFACTURER,
+        fitProductId: Int = DEFAULT_PRODUCT_ID,
+        fitDeviceSerial: Long = DEFAULT_DEVICE_SERIAL,
+        fitSoftwareVersion: Int = DEFAULT_SOFTWARE_VERSION,
         hrSensors: List<Pair<String, String>> = emptyList(),
         rrIntervals: List<Pair<Long, Float>>? = null,
         paceCoefficient: Double = 1.0,
         speedCalibrationB: Double = 0.0,
         polynomialCoefficients: DoubleArray? = null,
         calibrationInclineMinPercent: Double = 0.0,
-        calibrationInclineMaxPercent: Double = 0.0
+        calibrationInclineMaxPercent: Double = 0.0,
+        tymewearId: String = "",
+        activeDfaSensorMac: String = ""
     ) {
         val encoder = FileEncoder(file, Fit.ProtocolVersion.V2_0)
 
@@ -361,6 +422,21 @@ class FitFileExporter(private val context: Context) {
         // 3d. tHUD treadmill speed developer fields (always written — raw + calibrated speed)
         val treadmillDevFields = writeTreadmillDeveloperFieldDefinitions(encoder, hrSensors.size, paceCoefficient, speedCalibrationB, polynomialCoefficients, calibrationInclineMinPercent, calibrationInclineMaxPercent)
 
+        // Developer data indices: 0 Stryd (when present), 1..N HR, N+1 treadmill, then Tymewear / alphaHRV.
+        var nextDevIndex = (STRYD_DEV_DATA_INDEX + 1 + hrSensors.size + 1).toInt()
+        val resolvedTymeId = tymewearId.ifBlank {
+            workoutData.asReversed().firstOrNull { it.tymeDeviceName.isNotBlank() }?.tymeDeviceName.orEmpty()
+        }.ifBlank { "TYME" }
+        val tymeDevFields = if (workoutData.any { it.hasTymewearSample() }) {
+            writeTymewearDeveloperFieldDefinitions(encoder, nextDevIndex.toShort(), resolvedTymeId)
+                .also { nextDevIndex++ }
+        } else null
+
+        val alphaSensorIndex = preferredAlpha1SensorIndex(hrSensors, activeDfaSensorMac, workoutData)
+        val alphaDevFields = if (workoutData.any { selectAlpha1(it, alphaSensorIndex) != null }) {
+            writeAlphaHrvDeveloperFieldDefinitions(encoder, nextDevIndex.toShort())
+        } else null
+
         // 4. Sport message (required for proper workout recognition)
         writeSportMessage(encoder)
 
@@ -383,7 +459,7 @@ class FitFileExporter(private val context: Context) {
         writeTimerEvent(encoder, startTimeMs, isStart = true)
 
         // 6. Record messages interleaved with pause/resume events and HRV (in timestamp order)
-        writeRecordsWithEvents(encoder, workoutData, pauseEvents, strydDevFields, hrDevFields, hrSensors, rrIntervals, treadmillDevFields)
+        writeRecordsWithEvents(encoder, workoutData, pauseEvents, strydDevFields, hrDevFields, hrSensors, rrIntervals, treadmillDevFields, tymeDevFields, alphaDevFields, alphaSensorIndex)
 
         // 7. Timer STOP event at workout end (skip if already paused to avoid duplicate STOP_ALL)
         val endedWhilePaused = pauseEvents.isNotEmpty() &&
@@ -393,7 +469,7 @@ class FitFileExporter(private val context: Context) {
         }
 
         // 8. Lap messages - one per workout step, or single lap for free runs
-        val numLaps = writeLapMessages(encoder, workoutData, startTimeMs, pauseEvents, executionSteps, flatToOriginalStepIndex, strydDevFields)
+        val numLaps = writeLapMessages(encoder, workoutData, startTimeMs, pauseEvents, executionSteps, flatToOriginalStepIndex, strydDevFields, tymeDevFields)
 
         // Calculate session timer time (excludes pauses)
         val totalPausedMs = calculatePausedDuration(pauseEvents, startTimeMs, endTimeMs)
@@ -423,7 +499,8 @@ class FitFileExporter(private val context: Context) {
             avgInclinePower = avgInclinePower,
             avgRawPower = avgRawPower,
             avgStrydSpeedKph = agg.avgStrydSpeedKph,
-            strydDevFields = strydDevFields
+            strydDevFields = strydDevFields,
+            tymeDevFields = tymeDevFields
         )
 
         // 10. Time in Zone message (HR zone time distribution)
@@ -477,7 +554,10 @@ class FitFileExporter(private val context: Context) {
         hrDevFields: Map<Int, HrSensorDevField>? = null,
         hrSensors: List<Pair<String, String>> = emptyList(),
         rrIntervals: List<Pair<Long, Float>>? = null,
-        treadmillDevFields: TreadmillSpeedDevFields? = null
+        treadmillDevFields: TreadmillSpeedDevFields? = null,
+        tymeDevFields: TymewearDevFields? = null,
+        alphaDevFields: AlphaHrvDevFields? = null,
+        alphaSensorIndex: Int = -1
     ) {
         data class TimestampedItem(
             val timestampMs: Long,
@@ -535,7 +615,7 @@ class FitFileExporter(private val context: Context) {
                     if (rrIntervals != null) {
                         rrCursor = writeInterleavedHrv(encoder, rrIntervals, rrCursor, item.timestampMs)
                     }
-                    writeRecordMessage(encoder, item.dataPoint!!, strydDevFields, hrDevFields, treadmillDevFields)
+                    writeRecordMessage(encoder, item.dataPoint!!, strydDevFields, hrDevFields, treadmillDevFields, tymeDevFields, alphaDevFields, alphaSensorIndex)
                 }
                 else -> {
                     val pe = item.pauseEvent!!
@@ -616,7 +696,8 @@ class FitFileExporter(private val context: Context) {
         pauseEvents: List<PauseEvent>,
         executionSteps: List<ExecutionStep>?,
         flatToOriginalStepIndex: Map<Int, Int> = emptyMap(),
-        strydDevFields: StrydDevFields? = null
+        strydDevFields: StrydDevFields? = null,
+        tymeDevFields: TymewearDevFields? = null
     ): Int {
         // Group data points by step index
         // stepIndex == -1 means free run (no structured workout)
@@ -624,7 +705,7 @@ class FitFileExporter(private val context: Context) {
 
         if (!hasStructuredWorkout) {
             // Free run - write single lap for entire workout
-            writeSingleLap(encoder, workoutData, LapTrigger.SESSION_END, pauseEvents, lapIndex = 0, execStep = null, strydDevFields = strydDevFields)
+            writeSingleLap(encoder, workoutData, LapTrigger.SESSION_END, pauseEvents, lapIndex = 0, execStep = null, strydDevFields = strydDevFields, tymeDevFields = tymeDevFields)
             return 1
         }
 
@@ -659,7 +740,7 @@ class FitFileExporter(private val context: Context) {
             // Lap duration = next_lap_start - this_lap_start (not last_point - first_point + 1)
             val nextLapFirstPoint = if (!isLastLap) lapGroups[index + 1].firstOrNull() else null
 
-            writeSingleLap(encoder, lapData, lapTrigger, pauseEvents, lapIndex = index, wktStepIndex = wktStepIndex, execStep = execStep, nextLapFirstPoint = nextLapFirstPoint, strydDevFields = strydDevFields)
+            writeSingleLap(encoder, lapData, lapTrigger, pauseEvents, lapIndex = index, wktStepIndex = wktStepIndex, execStep = execStep, nextLapFirstPoint = nextLapFirstPoint, strydDevFields = strydDevFields, tymeDevFields = tymeDevFields)
         }
 
         return lapGroups.size
@@ -680,7 +761,8 @@ class FitFileExporter(private val context: Context) {
         wktStepIndex: Int? = null,
         execStep: ExecutionStep? = null,
         nextLapFirstPoint: WorkoutDataPoint? = null,
-        strydDevFields: StrydDevFields? = null
+        strydDevFields: StrydDevFields? = null,
+        tymeDevFields: TymewearDevFields? = null
     ) {
         if (lapData.isEmpty()) return
 
@@ -784,7 +866,9 @@ class FitFileExporter(private val context: Context) {
             wktStepIndex = wktStepIndex,
             intensity = intensity,
             messageIndex = lapIndex,
-            strydDevFields = strydDevFields
+            strydDevFields = strydDevFields,
+            avgTymeMinuteVolume = agg.avgTymeMinuteVolume,
+            tymeDevFields = tymeDevFields
         )
     }
 
@@ -1073,6 +1157,120 @@ class FitFileExporter(private val context: Context) {
     }
 
     /**
+     * Sensor index whose DFA alpha1 is written to the alphaHRV `Alpha1` field.
+     * Prefers the active DFA strap when it produced a value; otherwise the lowest index that did.
+     */
+    private fun preferredAlpha1SensorIndex(
+        hrSensors: List<Pair<String, String>>,
+        activeDfaSensorMac: String,
+        workoutData: List<WorkoutDataPoint>
+    ): Int {
+        val active = hrSensors.indexOfFirst { it.first == activeDfaSensorMac }
+        if (active >= 0 && workoutData.any { (it.dfaAlpha1BySensor[active] ?: -1.0) > 0.0 }) {
+            return active
+        }
+        return workoutData
+            .flatMap { it.dfaAlpha1BySensor.entries }
+            .filter { it.value > 0.0 }
+            .minOfOrNull { it.key } ?: -1
+    }
+
+    /** Positive alpha1 for [preferredIndex], or the lowest-index positive value on this sample. */
+    private fun selectAlpha1(dataPoint: WorkoutDataPoint, preferredIndex: Int): Double? {
+        if (preferredIndex >= 0) {
+            val preferred = dataPoint.dfaAlpha1BySensor[preferredIndex]
+            if (preferred != null && preferred > 0.0) return preferred
+        }
+        return dataPoint.dfaAlpha1BySensor.entries
+            .filter { it.value > 0.0 }
+            .minByOrNull { it.key }
+            ?.value
+    }
+
+    private fun newDeveloperDataId(appId: ByteArray, devDataIndex: Short, version: Long): DeveloperDataIdMesg {
+        val devDataId = DeveloperDataIdMesg()
+        for (i in appId.indices) {
+            // setApplicationId(int, Byte) corrupts bytes above 127. Pass an unsigned int.
+            devDataId.setFieldValue(
+                DeveloperDataIdMesg.ApplicationIdFieldNum, i, appId[i].toInt() and 0xFF
+            )
+        }
+        devDataId.setDeveloperDataIndex(devDataIndex)
+        devDataId.setApplicationVersion(version)
+        return devDataId
+    }
+
+    private fun writeFieldDescription(
+        encoder: FileEncoder,
+        devDataIndex: Short,
+        fieldNumber: Short,
+        baseType: Short,
+        name: String,
+        units: String?,
+        nativeMesgNum: Int
+    ): FieldDescriptionMesg {
+        val desc = FieldDescriptionMesg()
+        desc.setDeveloperDataIndex(devDataIndex)
+        desc.setFieldDefinitionNumber(fieldNumber)
+        desc.setFitBaseTypeId(baseType)
+        desc.setFieldName(0, name)
+        if (units != null) desc.setUnits(0, units)
+        desc.setNativeMesgNum(nativeMesgNum)
+        encoder.write(desc)
+        return desc
+    }
+
+    private fun writeTymewearDeveloperFieldDefinitions(
+        encoder: FileEncoder,
+        devDataIndex: Short,
+        deviceId: String
+    ): TymewearDevFields {
+        val devDataId = newDeveloperDataId(TYMEWEAR_APP_UUID_BYTES, devDataIndex, TYMEWEAR_APP_VERSION)
+        encoder.write(devDataId)
+
+        val timestamp = writeFieldDescription(
+            encoder, devDataIndex, TYME_FIELD_TIMESTAMP, FitBaseType.SINT32,
+            "tyme_time_stamp", null, MesgNum.RECORD
+        )
+        val breathRate = writeFieldDescription(
+            encoder, devDataIndex, TYME_FIELD_BREATH_RATE, FitBaseType.FLOAT32,
+            "tyme_breath_rate", "brpm", MesgNum.RECORD
+        )
+        val tidal = writeFieldDescription(
+            encoder, devDataIndex, TYME_FIELD_TIDAL_VOLUME, FitBaseType.UINT16,
+            "tyme_tidal_volume", "vol/br", MesgNum.RECORD
+        )
+        val minute = writeFieldDescription(
+            encoder, devDataIndex, TYME_FIELD_MINUTE_VOLUME, FitBaseType.UINT16,
+            "tyme_minute_volume", "vol/min", MesgNum.RECORD
+        )
+        val lapMinute = writeFieldDescription(
+            encoder, devDataIndex, TYME_FIELD_LAP_MINUTE_VOLUME, FitBaseType.UINT16,
+            "tyme_minute_volume_LAP", "vol/min", MesgNum.LAP
+        )
+        val sessionId = writeFieldDescription(
+            encoder, devDataIndex, TYME_FIELD_SESSION_ID, FitBaseType.STRING,
+            "tymewear_id", null, MesgNum.SESSION
+        )
+        Log.d(TAG, "Wrote Tymewear developer fields at devDataIndex=$devDataIndex id=$deviceId")
+        return TymewearDevFields(devDataId, timestamp, breathRate, tidal, minute, lapMinute, sessionId, deviceId)
+    }
+
+    private fun writeAlphaHrvDeveloperFieldDefinitions(
+        encoder: FileEncoder,
+        devDataIndex: Short
+    ): AlphaHrvDevFields {
+        val devDataId = newDeveloperDataId(ALPHAHVR_APP_UUID_BYTES, devDataIndex, ALPHAHVR_APP_VERSION)
+        encoder.write(devDataId)
+        val alpha1 = writeFieldDescription(
+            encoder, devDataIndex, ALPHAHVR_FIELD_ALPHA1, FitBaseType.FLOAT32,
+            "Alpha1", null, MesgNum.RECORD
+        )
+        Log.d(TAG, "Wrote alphaHRV Alpha1 developer field at devDataIndex=$devDataIndex")
+        return AlphaHrvDevFields(devDataId, alpha1)
+    }
+
+    /**
      * Write a DeviceInfoMesg at the moment when a BLE HR sensor became the active primary.
      * Only written for actual BLE devices (not for AVERAGE mode transitions).
      */
@@ -1101,7 +1299,10 @@ class FitFileExporter(private val context: Context) {
         dataPoint: WorkoutDataPoint,
         strydDevFields: StrydDevFields? = null,
         hrDevFields: Map<Int, HrSensorDevField>? = null,
-        treadmillDevFields: TreadmillSpeedDevFields? = null
+        treadmillDevFields: TreadmillSpeedDevFields? = null,
+        tymeDevFields: TymewearDevFields? = null,
+        alphaDevFields: AlphaHrvDevFields? = null,
+        alphaSensorIndex: Int = -1
     ) {
         val record = RecordMesg()
         record.setTimestamp(DateTime(toFitTimestamp(dataPoint.timestampMs)))
@@ -1202,6 +1403,35 @@ class FitFileExporter(private val context: Context) {
             record.addDeveloperField(calField)
         }
 
+        // Tymewear breath summary (unscaled). Omitted on samples with no strap data.
+        if (tymeDevFields != null && dataPoint.hasTymewearSample()) {
+            val timestampField = DeveloperField(tymeDevFields.timestampFieldDesc, tymeDevFields.devDataIdMesg)
+            timestampField.setValue(TymewearProtocol.timestampSint32(dataPoint.tymeTimestampTicks))
+            record.addDeveloperField(timestampField)
+
+            val rateField = DeveloperField(tymeDevFields.breathRateFieldDesc, tymeDevFields.devDataIdMesg)
+            rateField.setValue(dataPoint.tymeBreathRateBrpm.toFloat())
+            record.addDeveloperField(rateField)
+
+            val tidalField = DeveloperField(tymeDevFields.tidalVolumeFieldDesc, tymeDevFields.devDataIdMesg)
+            tidalField.setValue(dataPoint.tymeTidalVolume)
+            record.addDeveloperField(tidalField)
+
+            val minuteField = DeveloperField(tymeDevFields.minuteVolumeFieldDesc, tymeDevFields.devDataIdMesg)
+            minuteField.setValue(TymewearProtocol.minuteVolumeUint16(dataPoint.tymeMinuteVolume))
+            record.addDeveloperField(minuteField)
+        }
+
+        // alphaHRV Alpha1 (float32, unscaled). tHUD's per-sensor UINT16×1000 DFA fields stay as well.
+        if (alphaDevFields != null) {
+            val alpha1 = selectAlpha1(dataPoint, alphaSensorIndex)
+            if (alpha1 != null) {
+                val alphaField = DeveloperField(alphaDevFields.alpha1FieldDesc, alphaDevFields.devDataIdMesg)
+                alphaField.setValue(alpha1.toFloat())
+                record.addDeveloperField(alphaField)
+            }
+        }
+
         encoder.write(record)
     }
 
@@ -1255,7 +1485,9 @@ class FitFileExporter(private val context: Context) {
         wktStepIndex: Int? = null,
         intensity: Intensity = Intensity.ACTIVE,
         messageIndex: Int = 0,
-        strydDevFields: StrydDevFields? = null
+        strydDevFields: StrydDevFields? = null,
+        avgTymeMinuteVolume: Double = 0.0,
+        tymeDevFields: TymewearDevFields? = null
     ) {
         val lap = LapMesg()
         lap.setMessageIndex(messageIndex)
@@ -1325,6 +1557,12 @@ class FitFileExporter(private val context: Context) {
             lap.addDeveloperField(devField)
         }
 
+        if (tymeDevFields != null && avgTymeMinuteVolume > 0.0) {
+            val devField = DeveloperField(tymeDevFields.lapMinuteVolumeFieldDesc, tymeDevFields.devDataIdMesg)
+            devField.setValue(TymewearProtocol.minuteVolumeUint16(avgTymeMinuteVolume))
+            lap.addDeveloperField(devField)
+        }
+
         encoder.write(lap)
     }
 
@@ -1351,7 +1589,8 @@ class FitFileExporter(private val context: Context) {
         avgInclinePower: Double = 0.0,
         avgRawPower: Double = 0.0,
         avgStrydSpeedKph: Double = 0.0,
-        strydDevFields: StrydDevFields? = null
+        strydDevFields: StrydDevFields? = null,
+        tymeDevFields: TymewearDevFields? = null
     ) {
         val session = SessionMesg()
         session.setTimestamp(DateTime(toFitTimestamp(endTimeMs)))
@@ -1423,6 +1662,12 @@ class FitFileExporter(private val context: Context) {
             session.addDeveloperField(devField)
         }
 
+        if (tymeDevFields != null) {
+            val devField = DeveloperField(tymeDevFields.sessionIdFieldDesc, tymeDevFields.devDataIdMesg)
+            devField.setValue(tymeDevFields.deviceId)
+            session.addDeveloperField(devField)
+        }
+
         encoder.write(session)
     }
 
@@ -1448,20 +1693,24 @@ class FitFileExporter(private val context: Context) {
         // We use 5 standard zones (1-5) mapped to indices 0-4, with indices 5-6 unused
         val hrZoneTimeMs = LongArray(7) { 0L }
 
-        // Read zone boundaries from user settings (SharedPreferences)
-        val prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, android.content.Context.MODE_PRIVATE)
-        val z2StartPercent = SettingsManager.Companion.getFloatOrInt(
-            prefs, SettingsManager.PREF_HR_ZONE2_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE2_START_PERCENT
-        ).toInt()
-        val z3StartPercent = SettingsManager.Companion.getFloatOrInt(
-            prefs, SettingsManager.PREF_HR_ZONE3_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE3_START_PERCENT
-        ).toInt()
-        val z4StartPercent = SettingsManager.Companion.getFloatOrInt(
-            prefs, SettingsManager.PREF_HR_ZONE4_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE4_START_PERCENT
-        ).toInt()
-        val z5StartPercent = SettingsManager.Companion.getFloatOrInt(
-            prefs, SettingsManager.PREF_HR_ZONE5_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE5_START_PERCENT
-        ).toInt()
+        // Zone boundaries come from user settings. Unit tests encode without a Context and use defaults.
+        val prefs = context?.getSharedPreferences(SettingsManager.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        fun readZonePercent(key: String, default: Int): Int {
+            val stored = prefs ?: return default
+            return SettingsManager.getFloatOrInt(stored, key, default).toInt()
+        }
+        val z2StartPercent = readZonePercent(
+            SettingsManager.PREF_HR_ZONE2_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE2_START_PERCENT
+        )
+        val z3StartPercent = readZonePercent(
+            SettingsManager.PREF_HR_ZONE3_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE3_START_PERCENT
+        )
+        val z4StartPercent = readZonePercent(
+            SettingsManager.PREF_HR_ZONE4_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE4_START_PERCENT
+        )
+        val z5StartPercent = readZonePercent(
+            SettingsManager.PREF_HR_ZONE5_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE5_START_PERCENT
+        )
 
         // Max HR derived from LTHR (LTHR is typically ~90% of max HR)
         val userMaxHr = (userLthr * 1.1).toInt()
@@ -1518,18 +1767,18 @@ class FitFileExporter(private val context: Context) {
 
         if (hasPowerData) {
             // Read power zone boundaries from user settings (zone START percentages of FTP)
-            pz2StartPercent = SettingsManager.Companion.getFloatOrInt(
-                prefs, SettingsManager.PREF_POWER_ZONE2_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE2_START_PERCENT
-            ).toInt()
-            pz3StartPercent = SettingsManager.Companion.getFloatOrInt(
-                prefs, SettingsManager.PREF_POWER_ZONE3_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE3_START_PERCENT
-            ).toInt()
-            pz4StartPercent = SettingsManager.Companion.getFloatOrInt(
-                prefs, SettingsManager.PREF_POWER_ZONE4_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE4_START_PERCENT
-            ).toInt()
-            pz5StartPercent = SettingsManager.Companion.getFloatOrInt(
-                prefs, SettingsManager.PREF_POWER_ZONE5_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE5_START_PERCENT
-            ).toInt()
+            pz2StartPercent = readZonePercent(
+                SettingsManager.PREF_POWER_ZONE2_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE2_START_PERCENT
+            )
+            pz3StartPercent = readZonePercent(
+                SettingsManager.PREF_POWER_ZONE3_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE3_START_PERCENT
+            )
+            pz4StartPercent = readZonePercent(
+                SettingsManager.PREF_POWER_ZONE4_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE4_START_PERCENT
+            )
+            pz5StartPercent = readZonePercent(
+                SettingsManager.PREF_POWER_ZONE5_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE5_START_PERCENT
+            )
             pz6StartPercent = pz5StartPercent + 15  // Typically ~120% FTP
 
             // Convert zone START percentages to zone HIGH boundaries in watts
@@ -1752,6 +2001,7 @@ class FitFileExporter(private val context: Context) {
         var sumStrydSpeed = 0.0; var countStrydSpeed = 0
         var sumInclinePower = 0.0; var countInclinePower = 0
         var sumRawPower = 0.0; var countRawPower = 0
+        var sumTymeMinuteVolume = 0.0; var countTymeMinuteVolume = 0
         var count = 0
 
         fun accumulate(dp: WorkoutDataPoint) {
@@ -1782,6 +2032,9 @@ class FitFileExporter(private val context: Context) {
             if (dp.rawPowerWatts > 0) {
                 sumRawPower += dp.rawPowerWatts; countRawPower++
             }
+            if (dp.hasTymewearSample()) {
+                sumTymeMinuteVolume += dp.tymeMinuteVolume; countTymeMinuteVolume++
+            }
         }
 
         val avgHR: Double get() = if (countHR > 0) sumHR / countHR else 0.0
@@ -1793,6 +2046,8 @@ class FitFileExporter(private val context: Context) {
         val avgStrydSpeedKph: Double get() = if (countStrydSpeed > 0) sumStrydSpeed / countStrydSpeed else 0.0
         val avgInclinePower: Double get() = if (countInclinePower > 0) sumInclinePower / countInclinePower else 0.0
         val avgRawPower: Double get() = if (countRawPower > 0) sumRawPower / countRawPower else 0.0
+        val avgTymeMinuteVolume: Double get() =
+            if (countTymeMinuteVolume > 0) sumTymeMinuteVolume / countTymeMinuteVolume else 0.0
     }
 
     private fun aggregateData(data: List<WorkoutDataPoint>): DataAggregator {

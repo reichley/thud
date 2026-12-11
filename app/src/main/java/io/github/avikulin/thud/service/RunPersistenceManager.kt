@@ -284,6 +284,13 @@ class RunPersistenceManager(
                         }
                         if (dfaObj.length() > 0) put("dfa", dfaObj)
                     }
+                    if (dp.hasTymewearSample()) {
+                        put("tts", dp.tymeTimestampTicks)
+                        put("tbr", dp.tymeBreathRateBrpm)
+                        put("ttv", dp.tymeTidalVolume)
+                        put("tmv", dp.tymeMinuteVolume)
+                        if (dp.tymeDeviceName.isNotEmpty()) put("tdn", dp.tymeDeviceName)
+                    }
                 })
             }
         }
@@ -397,7 +404,12 @@ class RunPersistenceManager(
                 dfaAlpha1BySensor = run {
                     val obj = dp.optJSONObject("dfa") ?: return@run emptyMap()
                     obj.keys().asSequence().associate { it.toInt() to obj.getDouble(it) }
-                }
+                },
+                tymeTimestampTicks = dp.optLong("tts", -1L),
+                tymeBreathRateBrpm = dp.optDouble("tbr", 0.0),
+                tymeTidalVolume = dp.optInt("ttv", 0),
+                tymeMinuteVolume = dp.optDouble("tmv", 0.0),
+                tymeDeviceName = dp.optString("tdn", "")
             )
         }
     }

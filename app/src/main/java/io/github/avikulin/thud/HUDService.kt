@@ -55,6 +55,7 @@ import io.github.avikulin.thud.service.WorkoutEngineManager
 import io.github.avikulin.thud.service.WorkoutPanelManager
 import io.github.avikulin.thud.service.WorkoutRecorder
 import io.github.avikulin.thud.service.StrydManager
+import io.github.avikulin.thud.service.TymewearManager
 import io.github.avikulin.thud.service.RunPersistenceManager
 import io.github.avikulin.thud.service.RemoteControlBridge
 import io.github.avikulin.thud.service.RemoteControlManager
@@ -98,6 +99,7 @@ class HUDService : Service(),
     WorkoutPanelManager.Listener,
     WorkoutEngineManager.Listener,
     StrydManager.Listener,
+    TymewearManager.Listener,
     HrSensorManager.Listener,
     io.github.avikulin.thud.service.dircon.DirConServer.Listener,
     io.github.avikulin.thud.service.ble.BleFtmsServer.Listener {
@@ -207,7 +209,8 @@ class HUDService : Service(),
         val userSettings: UserExportSettings,
         val hrSensors: List<Pair<String, String>> = emptyList(),  // index-ordered (MAC, name) for FIT field labels
         val rrIntervalsBySensor: Map<String, List<Pair<Long, Float>>> = emptyMap(),
-        val activeDfaSensorMac: String = ""
+        val activeDfaSensorMac: String = "",
+        val tymewearId: String = ""
     )
 
     // Coroutine scope for background work
@@ -229,6 +232,7 @@ class HUDService : Service(),
     private lateinit var hrSensorManager: HrSensorManager
     private lateinit var workoutEngineManager: WorkoutEngineManager
     private lateinit var strydManager: StrydManager
+    private lateinit var tymewearManager: TymewearManager
     private lateinit var bluetoothSensorDialogManager: BluetoothSensorDialogManager
     private var dirConServer: io.github.avikulin.thud.service.dircon.DirConServer? = null
     private var bleFtmsServer: io.github.avikulin.thud.service.ble.BleFtmsServer? = null
@@ -316,11 +320,13 @@ class HUDService : Service(),
                     Log.d(TAG, "Screen off - disconnecting BLE sensors to save battery")
                     hrSensorManager.disconnectAll()
                     strydManager.disconnect()
+                    tymewearManager.disconnect()
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     Log.d(TAG, "Screen on - reconnecting BLE sensors")
                     hrSensorManager.autoConnect()
                     strydManager.autoConnect()
+                    tymewearManager.autoConnect()
                 }
             }
         }
@@ -487,6 +493,11 @@ class HUDService : Service(),
         strydManager.initialize()
         strydManager.autoConnect()
 
+        tymewearManager = TymewearManager(this, state)
+        tymewearManager.listener = this
+        tymewearManager.initialize()
+        tymewearManager.autoConnect()
+
         // Register screen state receiver to disconnect BLE when screen off (saves sensor battery)
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -497,7 +508,7 @@ class HUDService : Service(),
 
         // Initialize unified Bluetooth sensors dialog manager
         bluetoothSensorDialogManager = BluetoothSensorDialogManager(
-            this, windowManager, state, hrSensorManager, strydManager
+            this, windowManager, state, hrSensorManager, strydManager, tymewearManager
         )
 
         workoutEngineManager = WorkoutEngineManager(
@@ -860,6 +871,7 @@ class HUDService : Service(),
             hrSensors = workoutRecorder.getHrSensors(),
             rrIntervalsBySensor = workoutRecorder.getRrIntervalsBySensor(),
             activeDfaSensorMac = state.activeDfaSensorMac,
+            tymewearId = state.tymeDeviceName,
             userSettings = UserExportSettings(
                 hrRest = state.userHrRest,
                 lthrBpm = state.userLthrBpm,
@@ -970,7 +982,9 @@ class HUDService : Service(),
                     speedCalibrationB = state.speedCalibrationB,
                     polynomialCoefficients = if (state.speedCalibrationAuto) state.getPolynomialCoefficients() else null,
                     calibrationInclineMinPercent = state.calibrationInclineMinPercent,
-                    calibrationInclineMaxPercent = state.calibrationInclineMaxPercent
+                    calibrationInclineMaxPercent = state.calibrationInclineMaxPercent,
+                    tymewearId = snapshot.tymewearId,
+                    activeDfaSensorMac = snapshot.activeDfaSensorMac
                 )
                 if (fitResult != null) {
                     exportedCount++
@@ -2512,13 +2526,19 @@ class HUDService : Service(),
             stepName = stepName,
             connectedHrSensors = state.connectedHrSensors,
             primaryHrMac = state.activePrimaryHrMac,
-            dfaAlpha1BySensor = currentDfaSnapshot()
+            dfaAlpha1BySensor = currentDfaSnapshot(),
+            tymeTimestampTicks = if (state.tymeConnected) state.tymeTimestampTicks else -1L,
+            tymeBreathRateBrpm = if (state.tymeConnected) state.tymeBreathRateBrpm else 0.0,
+            tymeTidalVolume = if (state.tymeConnected) state.tymeTidalVolume else 0,
+            tymeMinuteVolume = if (state.tymeConnected) state.tymeMinuteVolume else 0.0,
+            tymeDeviceName = if (state.tymeConnected && state.tymeTimestampTicks >= 0L) state.tymeDeviceName else ""
         )
 
         // Update sensor connection status displays
         hudDisplayManager.updateHrSensorStatus(state.hrSensorConnected)
         hudDisplayManager.updateDfaSensorStatus(hrSensorManager.getRrCapableMacs().isNotEmpty())
         hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected)
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected)
 
         // Update training metrics (throttled to every 5 seconds)
         updateTrainingMetricsIfNeeded()
@@ -2766,7 +2786,12 @@ class HUDService : Service(),
             stepName = stepName,
             connectedHrSensors = state.connectedHrSensors,
             primaryHrMac = state.activePrimaryHrMac,
-            dfaAlpha1BySensor = currentDfaSnapshot()
+            dfaAlpha1BySensor = currentDfaSnapshot(),
+            tymeTimestampTicks = if (state.tymeConnected) state.tymeTimestampTicks else -1L,
+            tymeBreathRateBrpm = if (state.tymeConnected) state.tymeBreathRateBrpm else 0.0,
+            tymeTidalVolume = if (state.tymeConnected) state.tymeTidalVolume else 0,
+            tymeMinuteVolume = if (state.tymeConnected) state.tymeMinuteVolume else 0.0,
+            tymeDeviceName = if (state.tymeConnected && state.tymeTimestampTicks >= 0L) state.tymeDeviceName else ""
         )
 
         // Update engine with calculated distance (from adjusted speed, not raw treadmill)
@@ -2784,6 +2809,7 @@ class HUDService : Service(),
     override fun onSettingsSaved() {
         hudDisplayManager.refreshHudDisplay()
         hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected)
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected)
         chartManager.invalidateChart()
         workoutPanelManager.invalidatePanel()
         chartManager.updateHRZones()
@@ -2978,6 +3004,21 @@ class HUDService : Service(),
         } else {
             // Open unified Bluetooth sensors dialog when not connected
             strydManager.removeMetricSelector()
+            bluetoothSensorDialogManager.toggleDialog()
+        }
+    }
+
+    override fun onBreathingBoxClicked() {
+        popupManager.closeAllPopups()
+        settingsManager.removeDialog()
+        hrSensorManager.removeDialog()
+        strydManager.removeDialog()
+        strydManager.removeMetricSelector()
+        if (state.tymeConnected) {
+            bluetoothSensorDialogManager.removeDialog()
+            val metric = tymewearManager.cycleSelectedMetric()
+            hudDisplayManager.updateBreathing(metric, true)
+        } else {
             bluetoothSensorDialogManager.toggleDialog()
         }
     }
@@ -3195,6 +3236,25 @@ class HUDService : Service(),
         hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), true)
         // Feed power to workout engine for power-based auto-adjustments
         workoutEngineManager.onPowerUpdate(state.currentPowerWatts)
+    }
+
+    // ==================== TymewearManager.Listener ====================
+
+    override fun onTymewearConnected(deviceName: String) {
+        Log.d(TAG, "Tymewear connected: $deviceName")
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), true)
+        bluetoothSensorDialogManager.updateStatus()
+    }
+
+    override fun onTymewearDisconnected() {
+        Log.d(TAG, "Tymewear disconnected")
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), false)
+        bluetoothSensorDialogManager.updateStatus()
+    }
+
+    override fun onTymewearBreath(sample: io.github.avikulin.thud.util.TymewearProtocol.BreathSample) {
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), true)
+        bluetoothSensorDialogManager.updateStatus()
     }
 
     // ==================== HrSensorManager.Listener ====================
@@ -3849,6 +3909,7 @@ class HUDService : Service(),
         settingsManager.removeDialog()
         hrSensorManager.cleanup()
         strydManager.cleanup()
+        tymewearManager.cleanup()
         bluetoothSensorDialogManager.removeDialog()
         hudDisplayManager.cleanup()
         stopDirConServer()

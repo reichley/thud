@@ -123,7 +123,12 @@ class WorkoutRecorder {
         stepName: String = "",
         connectedHrSensors: Map<String, Pair<String, Int>> = emptyMap(),
         primaryHrMac: String = "",
-        dfaAlpha1BySensor: Map<String, Double> = emptyMap()
+        dfaAlpha1BySensor: Map<String, Double> = emptyMap(),
+        tymeTimestampTicks: Long = -1L,
+        tymeBreathRateBrpm: Double = 0.0,
+        tymeTidalVolume: Int = 0,
+        tymeMinuteVolume: Double = 0.0,
+        tymeDeviceName: String = ""
     ) {
         if (!_isRecording && !forceRecord) return
 
@@ -221,7 +226,12 @@ class WorkoutRecorder {
             stepName = stepName,
             allHrSensors = indexedHr,
             primaryHrIndex = primaryIdx,
-            dfaAlpha1BySensor = indexedDfa
+            dfaAlpha1BySensor = indexedDfa,
+            tymeTimestampTicks = tymeTimestampTicks,
+            tymeBreathRateBrpm = tymeBreathRateBrpm,
+            tymeTidalVolume = tymeTidalVolume,
+            tymeMinuteVolume = tymeMinuteVolume,
+            tymeDeviceName = tymeDeviceName
         )
         workoutData.add(dataPoint)
         _dataVersion++
@@ -254,7 +264,12 @@ class WorkoutRecorder {
         stepName: String = "",
         connectedHrSensors: Map<String, Pair<String, Int>> = emptyMap(),
         primaryHrMac: String = "",
-        dfaAlpha1BySensor: Map<String, Double> = emptyMap()
+        dfaAlpha1BySensor: Map<String, Double> = emptyMap(),
+        tymeTimestampTicks: Long = -1L,
+        tymeBreathRateBrpm: Double = 0.0,
+        tymeTidalVolume: Int = 0,
+        tymeMinuteVolume: Double = 0.0,
+        tymeDeviceName: String = ""
     ): Boolean {
         if (!_isRecording) return false
 
@@ -276,7 +291,12 @@ class WorkoutRecorder {
                 stepName = stepName,
                 connectedHrSensors = connectedHrSensors,
                 primaryHrMac = primaryHrMac,
-                dfaAlpha1BySensor = dfaAlpha1BySensor
+                dfaAlpha1BySensor = dfaAlpha1BySensor,
+                tymeTimestampTicks = tymeTimestampTicks,
+                tymeBreathRateBrpm = tymeBreathRateBrpm,
+                tymeTidalVolume = tymeTidalVolume,
+                tymeMinuteVolume = tymeMinuteVolume,
+                tymeDeviceName = tymeDeviceName
             )
             return true
         }

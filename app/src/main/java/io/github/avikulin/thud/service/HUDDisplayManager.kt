@@ -43,6 +43,7 @@ class HUDDisplayManager(
         fun onHrBoxClicked()
         fun onDfaBoxClicked()
         fun onFootPodBoxClicked()
+        fun onBreathingBoxClicked()
         fun onWorkoutsClicked()
         fun onChartClicked()
         fun onCameraClicked()
@@ -80,6 +81,10 @@ class HUDDisplayManager(
     private var tvFootPodLabel: TextView? = null
     private var tvFootPodValue: TextView? = null
     private var tvFootPodUnit: TextView? = null
+    private var breathingBox: View? = null
+    private var tvBreathingLabel: TextView? = null
+    private var tvBreathingValue: TextView? = null
+    private var tvBreathingUnit: TextView? = null
     private var tvTrainingMetrics: TextView? = null
     private var btnWorkouts: View? = null
     private var btnChart: ImageView? = null
@@ -197,6 +202,10 @@ class HUDDisplayManager(
             tvFootPodLabel = topView?.findViewById(R.id.tvFootPodLabel)
             tvFootPodValue = topView?.findViewById(R.id.tvFootPodValue)
             tvFootPodUnit = topView?.findViewById(R.id.tvFootPodUnit)
+            breathingBox = topView?.findViewById(R.id.breathingBox)
+            tvBreathingLabel = topView?.findViewById(R.id.tvBreathingLabel)
+            tvBreathingValue = topView?.findViewById(R.id.tvBreathingValue)
+            tvBreathingUnit = topView?.findViewById(R.id.tvBreathingUnit)
             tvTrainingMetrics = topView?.findViewById(R.id.tvTrainingMetrics)
             btnWorkouts = topView?.findViewById(R.id.btnWorkouts)
             btnChart = topView?.findViewById(R.id.btnChart)
@@ -233,6 +242,7 @@ class HUDDisplayManager(
             hrBox?.setOnClickListener { listener?.onHrBoxClicked() }
             dfaBox?.setOnClickListener { listener?.onDfaBoxClicked() }
             footPodBox?.setOnClickListener { listener?.onFootPodBoxClicked() }
+            breathingBox?.setOnClickListener { listener?.onBreathingBoxClicked() }
             btnWorkouts?.setOnClickListener { listener?.onWorkoutsClicked() }
             btnChart?.setOnClickListener { listener?.onChartClicked() }
             btnCamera?.setOnClickListener { listener?.onCameraClicked() }
@@ -290,6 +300,10 @@ class HUDDisplayManager(
             tvFootPodLabel = null
             tvFootPodValue = null
             tvFootPodUnit = null
+            breathingBox = null
+            tvBreathingLabel = null
+            tvBreathingValue = null
+            tvBreathingUnit = null
             tvTrainingMetrics = null
             btnWorkouts = null
             btnChart = null
@@ -567,6 +581,50 @@ class HUDDisplayManager(
             tvFootPodLabel?.setTextColor(colorTextPrimary)
             tvFootPodValue?.setTextColor(colorTextPrimary)
             tvFootPodUnit?.setTextColor(colorTextPrimary)
+        }
+    }
+
+    /**
+     * Update the Tymewear tile. [metric] is one of [TymewearManager.METRIC_BREATH_RATE],
+     * [TymewearManager.METRIC_TIDAL_VOLUME], or [TymewearManager.METRIC_MINUTE_VENTILATION].
+     */
+    fun updateBreathing(metric: String, connected: Boolean) {
+        mainHandler.post {
+            if (!connected) {
+                tvBreathingValue?.text = service.getString(R.string.breathing_not_connected)
+                tvBreathingLabel?.text = service.getString(R.string.label_breathing)
+                tvBreathingUnit?.text = ""
+                breathingBox?.setBackgroundColor(zoneColors[1])
+                tvBreathingLabel?.setTextColor(colorTextLabelDim)
+                tvBreathingValue?.setTextColor(colorTextPrimary)
+                tvBreathingUnit?.setTextColor(colorTextPrimary)
+                return@post
+            }
+
+            val (value, label, unit) = when (metric) {
+                TymewearManager.METRIC_TIDAL_VOLUME -> Triple(
+                    state.tymeTidalVolume.toString(),
+                    service.getString(R.string.metric_tidal_volume),
+                    service.getString(R.string.unit_vol_per_br)
+                )
+                TymewearManager.METRIC_MINUTE_VENTILATION -> Triple(
+                    fmtOneDecimal(state.tymeMinuteVolume),
+                    service.getString(R.string.metric_minute_vent),
+                    service.getString(R.string.unit_vol_per_min)
+                )
+                else -> Triple(
+                    fmtOneDecimal(state.tymeBreathRateBrpm),
+                    service.getString(R.string.metric_breath_rate),
+                    service.getString(R.string.unit_brpm)
+                )
+            }
+            tvBreathingValue?.text = value
+            tvBreathingLabel?.text = label
+            tvBreathingUnit?.text = unit
+            breathingBox?.setBackgroundColor(zoneColors[1])
+            tvBreathingLabel?.setTextColor(colorTextPrimary)
+            tvBreathingValue?.setTextColor(colorTextPrimary)
+            tvBreathingUnit?.setTextColor(colorTextPrimary)
         }
     }
 

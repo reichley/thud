@@ -9,7 +9,9 @@ import org.json.JSONObject
  */
 enum class SensorDeviceType {
     HR_SENSOR,
-    FOOT_POD
+    FOOT_POD,
+    /** Tymewear Vital Pro breathing sensor. */
+    BREATHING
 }
 
 /**

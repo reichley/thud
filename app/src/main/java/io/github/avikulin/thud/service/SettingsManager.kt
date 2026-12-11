@@ -107,6 +107,9 @@ class SettingsManager(
         // Foot pod settings
         const val PREF_FOOT_POD_METRIC = "foot_pod_metric"
 
+        // Tymewear HUD tile: breath_rate, tidal_volume, minute_ventilation
+        const val PREF_TYMEWEAR_METRIC = "tymewear_metric"
+
         // LTHR and zone percentage settings (zone start boundaries)
         const val PREF_USER_LTHR_BPM = "user_lthr_bpm"
         // Keys use legacy names for backward compatibility with saved user settings
@@ -215,6 +218,7 @@ class SettingsManager(
 
         // Foot pod defaults
         const val DEFAULT_FOOT_POD_METRIC = "cadence"  // cadence, power, gct, vo, stryd_pace
+        const val DEFAULT_TYMEWEAR_METRIC = "breath_rate"
 
         // Treadmill capability defaults (typical home treadmill)
         const val DEFAULT_TREADMILL_MIN_SPEED_KPH = 2.0    // ~60:00/km

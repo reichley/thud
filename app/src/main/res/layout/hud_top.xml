@@ -156,6 +156,35 @@
                 style="@style/HudText.Unit" />
         </LinearLayout>
 
+        <!-- Tymewear breathing box (touchable: cycles BR / TV / VE) -->
+        <LinearLayout
+            android:id="@+id/breathingBox"
+            style="@style/HudBox.Interactive"
+            android:layout_marginStart="@dimen/box_margin"
+            android:layout_marginEnd="@dimen/box_margin">
+
+            <TextView
+                android:id="@+id/tvBreathingLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_breathing"
+                style="@style/HudText.Label.Dim" />
+
+            <TextView
+                android:id="@+id/tvBreathingValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/breathing_not_connected"
+                style="@style/HudText.Value" />
+
+            <TextView
+                android:id="@+id/tvBreathingUnit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text=""
+                style="@style/HudText.Unit" />
+        </LinearLayout>
+
         <!-- Timer Box -->
         <LinearLayout
             style="@style/HudBox.Data"
