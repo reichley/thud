@@ -375,6 +375,17 @@
     <string name="label_foot_pod">FOOT POD</string>
     <string name="foot_pod_not_connected">--</string>
 
+    <!-- Tymewear Vital Pro -->
+    <string name="label_breathing">BREATH</string>
+    <string name="breathing_not_connected">--</string>
+    <string name="metric_breath_rate">BR</string>
+    <string name="metric_tidal_volume">TV</string>
+    <string name="metric_minute_vent">VE</string>
+    <string name="unit_brpm">brpm</string>
+    <string name="unit_vol_per_br">vol/br</string>
+    <string name="unit_vol_per_min">vol/min</string>
+    <string name="bt_tymewear_live">%1$.1f brpm | %2$d vol/br | %3$.1f vol/min</string>
+
     <!-- ==================== Bluetooth Sensors Dialog ==================== -->
     <string name="bt_dialog_title">Bluetooth Sensors</string>
     <string name="bt_connection_status">Connection Status</string>

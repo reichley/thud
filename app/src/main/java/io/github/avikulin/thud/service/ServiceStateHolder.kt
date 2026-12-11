@@ -43,6 +43,19 @@ class ServiceStateHolder {
     @Volatile var currentStrydSpeedKph = 0.0  // Speed from Stryd foot pod
     @Volatile var strydConnected = false
 
+    // ==================== Tymewear Vital Pro ====================
+    @Volatile var tymeConnected = false
+    /** Last connected strap name (kept after disconnect so FIT export still has an id). */
+    @Volatile var tymeDeviceName = ""
+    /** Battery percent, or -1 when the strap has not reported Battery Level. */
+    @Volatile var tymeBatteryPercent = -1
+    @Volatile var tymeBreathRateBrpm = 0.0
+    /** Raw uint16 tidal volume (hundredths of a volume unit). */
+    @Volatile var tymeTidalVolume = 0
+    @Volatile var tymeMinuteVolume = 0.0
+    /** Device timestamp in 40 ms ticks. -1 = no breath sample yet. */
+    @Volatile var tymeTimestampTicks = -1L
+
     // ==================== HR Sensor State ====================
     @Volatile var hrSensorConnected = false   // true if at least one HR sensor is connected
 

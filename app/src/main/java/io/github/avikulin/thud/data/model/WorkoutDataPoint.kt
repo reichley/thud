@@ -27,5 +27,13 @@ data class WorkoutDataPoint(
     val allHrSensors: Map<Int, Int> = emptyMap(),  // sensorIndex → bpm
     val primaryHrIndex: Int = -1,                   // active primary sensor index (-1 = none/average)
     // Per-sensor DFA alpha1: latest value for each RR-capable sensor (carry-forward between ~5s computations)
-    val dfaAlpha1BySensor: Map<Int, Double> = emptyMap()  // sensorIndex → alpha1 (-1.0 = no data)
-)
+    val dfaAlpha1BySensor: Map<Int, Double> = emptyMap(),  // sensorIndex → alpha1 (-1.0 = no data)
+    // Tymewear Vital Pro breath summary. timestampTicks < 0 means this sample has no Tymewear data.
+    val tymeTimestampTicks: Long = -1L,
+    val tymeBreathRateBrpm: Double = 0.0,
+    val tymeTidalVolume: Int = 0,
+    val tymeMinuteVolume: Double = 0.0,
+    val tymeDeviceName: String = ""
+) {
+    fun hasTymewearSample(): Boolean = tymeTimestampTicks >= 0L
+}

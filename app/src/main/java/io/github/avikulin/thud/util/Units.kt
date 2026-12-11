@@ -51,7 +51,7 @@ object Units {
      * Metric and imperial are separate speeds, not the same number in each unit.
      */
     const val FREE_RUN_START_KPH = 3.0
-    const val FREE_RUN_START_MPH = 2.0
+    const val FREE_RUN_START_MPH = 1.0
 
     /** Manual calibration offset slider, stored as km/h. */
     const val CALIBRATION_INTERCEPT_MIN_KPH = -5.0
@@ -227,7 +227,7 @@ object Units {
     /**
      * Free-run speed commanded by the physical Start button, in km/h.
      * Metric is [FREE_RUN_START_KPH]. Imperial is exactly [FREE_RUN_START_MPH]
-     * (2 × 1.609344 = 3.218688 km/h). The caller clamps the raw command to the console.
+     * (1 × 1.609344 km/h). The caller clamps the raw command to the console.
      */
     fun freeRunStartKph(system: UnitSystem = current): Double =
         if (isImperial(system)) mphToKph(FREE_RUN_START_MPH) else FREE_RUN_START_KPH
