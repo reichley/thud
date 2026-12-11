@@ -59,7 +59,14 @@ class PopupManager(
     private val onDfaSensorSelected: (mac: String) -> Unit = {},
     private val onProfileSwitchRequested: (profileId: String) -> Unit = {},
     private val onEditProfileRequested: () -> Unit = {},
-    private val onProfileCreated: (profileId: String) -> Unit = {}
+    private val onProfileCreated: (profileId: String) -> Unit = {},
+    /**
+     * Called before a touchscreen speed selection would start the belt from
+     * idle. [startNow] is the original continuation (pace confirm, or start).
+     * The host runs it immediately for resume / already-running, or after the
+     * profile gate accepts the current profile.
+     */
+    private val onFreshBeltStart: (adjustedKph: Double, startNow: () -> Unit) -> Unit = { _, startNow -> startNow() }
 ) {
     companion object {
         private const val TAG = "PopupManager"
@@ -265,23 +272,23 @@ class PopupManager(
 
     private fun setSpeedAndClose(adjustedKph: Double) {
         closePacePopup()
-
-        // Check if a workout is loaded - if so, show confirmation dialog first
-        if (isWorkoutLoadedAndIdle()) {
-            Log.d(TAG, "Workout loaded - showing confirmation dialog before starting belt")
-            onPaceSelectedWithWorkoutLoaded(adjustedKph)
-            return
+        // Resume and an already-running belt pass through. A fresh start waits
+        // for a profile inside onFreshBeltStart before this continuation runs.
+        onFreshBeltStart(adjustedKph) {
+            if (isWorkoutLoadedAndIdle()) {
+                Log.d(TAG, "Workout loaded - showing confirmation dialog before starting belt")
+                onPaceSelectedWithWorkoutLoaded(adjustedKph)
+            } else {
+                startBeltNow(adjustedKph)
+            }
         }
-
-        // No workout loaded - proceed with starting the belt
-        startBeltAtSpeed(adjustedKph)
     }
 
     /**
      * Start the treadmill belt at the specified speed.
-     * Called directly when no workout is loaded, or after user confirms free run.
+     * Profile gating is the caller's job — this moves the belt.
      */
-    fun startBeltAtSpeed(adjustedKph: Double) {
+    fun startBeltNow(adjustedKph: Double) {
         scope.launch(Dispatchers.IO) {
             ensureTreadmillRunning()
             setTreadmillSpeed(adjustedKph)

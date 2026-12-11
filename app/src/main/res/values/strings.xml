@@ -503,6 +503,11 @@
     <string name="toast_pin_invalid_length">PIN must be 4–8 digits</string>
     <string name="toast_pin_set">PIN set</string>
     <string name="toast_pin_removed">PIN removed</string>
+    <string name="profile_start_title">Select profile</string>
+    <string name="profile_start_message">Choose a profile to start. The belt stays stopped until you continue.</string>
+    <string name="profile_start_current">Current</string>
+    <string name="profile_start_pin_lock">PIN lock</string>
+    <string name="toast_workout_not_on_profile">Switched to %1$s. This workout belongs to the previous profile, so it was not started.</string>
 
     <!-- User Button &amp; Dropdown -->
     <string name="btn_user_content_description">Switch user</string>

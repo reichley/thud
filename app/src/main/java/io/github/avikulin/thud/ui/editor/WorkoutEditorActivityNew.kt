@@ -449,7 +449,7 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
             return
         }
 
-        // Send intent to HUDService to load the workout (user will press physical Start to begin)
+        // HUDService confirms the profile (and PIN, if set) before the belt starts.
         val intent = Intent(this, HUDService::class.java).apply {
             action = HUDService.ACTION_LOAD_WORKOUT
             putExtra(HUDService.EXTRA_WORKOUT_ID, workoutId)

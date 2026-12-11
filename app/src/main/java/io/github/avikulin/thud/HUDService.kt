@@ -38,9 +38,16 @@ import io.github.avikulin.thud.service.ChartManager
 import io.github.avikulin.thud.service.HUDDisplayManager
 import io.github.avikulin.thud.service.HrSensorManager
 import io.github.avikulin.thud.service.OverlayHelper
+import io.github.avikulin.thud.service.BeltPhase
+import io.github.avikulin.thud.service.ConfirmResult
+import io.github.avikulin.thud.service.GateResult
 import io.github.avikulin.thud.service.PinDialogManager
 import io.github.avikulin.thud.service.PopupManager
 import io.github.avikulin.thud.service.ProfileManager
+import io.github.avikulin.thud.service.ProfileStartController
+import io.github.avikulin.thud.service.ProfileStartDialog
+import io.github.avikulin.thud.service.StartRequest
+import io.github.avikulin.thud.service.UserProfile
 import io.github.avikulin.thud.service.ServiceStateHolder
 import io.github.avikulin.thud.service.SettingsManager
 import io.github.avikulin.thud.service.TelemetryManager
@@ -121,6 +128,13 @@ class HUDService : Service(),
         // Profile switch action
         const val ACTION_SWITCH_PROFILE = "io.github.avikulin.thud.SWITCH_PROFILE"
         const val EXTRA_PROFILE_ID = "profile_id"
+
+        // Fresh start carried across a profile-switch restart. The profile was
+        // already confirmed, so the new service must not show the gate again.
+        const val EXTRA_PENDING_START = "pending_start"
+        const val EXTRA_PENDING_SPEED_KPH = "pending_start_speed_kph"
+        private const val PENDING_START_PHYSICAL = "physical"
+        private const val PENDING_START_PACE = "pace"
 
         // Notification
         private const val NOTIFICATION_CHANNEL_ID = "HUD_SERVICE_CHANNEL"
@@ -281,6 +295,16 @@ class HUDService : Service(),
     private var accessibilityDialogView: LinearLayout? = null
     private var resumeRunDialogView: LinearLayout? = null
     private var pendingPinChallenge = false
+    /** Startup PIN dialog is up. Do not run a deferred belt start underneath it. */
+    private var startupPinBlocking = false
+    private val profileStartController = ProfileStartController()
+    private var profileStartDialog: ProfileStartDialog? = null
+    private var profileStartPinDialog: PinDialogManager? = null
+    /** Pace-popup continuation for the current profile. Not used after a switch. */
+    private var paceStartContinuation: (() -> Unit)? = null
+    /** Profile already confirmed. Runs once the free-run preload has finished. */
+    private var authorizedPendingStart: StartRequest? = null
+    private var treadmillReady = false
     private val persistenceHandler = Handler(Looper.getMainLooper())
     private val persistenceInterval = 15_000L  // 15 seconds
 
@@ -332,6 +356,7 @@ class HUDService : Service(),
         if (activeProfile.pinHash != null && !ProfileManager.consumeAuthenticatedSwitch(applicationContext)) {
             Log.d(TAG, "Last user (${activeProfile.name}) has PIN — will prompt after HUD shown")
             pendingPinChallenge = true
+            startupPinBlocking = true
         }
 
         SettingsManager.updatePrefsName(ProfileManager.prefsName(activeProfile.id))
@@ -435,6 +460,18 @@ class HUDService : Service(),
             },
             onProfileCreated = { profileId ->
                 handleProfileSwitch(profileId)
+            },
+            onFreshBeltStart = { speedKph, startNow ->
+                if (profileStartController.isAwaitingProfile) {
+                    Log.d(TAG, "Profile selection already showing — not starting the belt")
+                } else {
+                    paceStartContinuation = startNow
+                    openProfileGate(beltPhase(), StartRequest.Pace(speedKph)) {
+                        val continuation = paceStartContinuation
+                        paceStartContinuation = null
+                        continuation?.invoke()
+                    }
+                }
             }
         )
 
@@ -542,6 +579,10 @@ class HUDService : Service(),
                 Log.d(TAG, "Service started (no HUD)")
             }
             ACTION_SHOW_HUD -> {
+                val pendingStart = pendingStartFrom(intent)
+                if (pendingStart != null) {
+                    authorizedPendingStart = pendingStart
+                }
                 if (pendingPinChallenge) {
                     Log.d(TAG, "PIN challenge required before showing HUD")
                     pendingPinChallenge = false
@@ -549,6 +590,7 @@ class HUDService : Service(),
                 } else {
                     Log.d(TAG, "Showing HUD")
                     showHud()
+                    runAuthorizedStartIfReady()
                 }
             }
             ACTION_HIDE_HUD -> {
@@ -564,12 +606,13 @@ class HUDService : Service(),
                 stopSelf()
             }
             ACTION_LOAD_WORKOUT, ACTION_START_WORKOUT -> {
-                // Both load and start do the same thing: save existing data, then load and start
+                // Confirm the profile before recording or moving the belt.
                 val workoutId = intent.getLongExtra(EXTRA_WORKOUT_ID, -1)
                 Log.d(TAG, "Loading and starting workout: $workoutId")
                 if (workoutId > 0) {
-                    startNewRun()
-                    workoutEngineManager.loadAndStartWorkout(workoutId) { }
+                    openProfileGate(beltPhase(), StartRequest.Workout(workoutId)) {
+                        beginLoadedWorkout(workoutId)
+                    }
                 } else {
                     Log.e(TAG, "No workout ID provided")
                 }
@@ -1476,12 +1519,22 @@ class HUDService : Service(),
      * Otherwise: sets the new active profile and stops the service.
      * The caller is responsible for restarting the service afterward.
      */
-    private fun handleProfileSwitch(profileId: String) {
+    private fun handleProfileSwitch(
+        profileId: String,
+        pendingStart: StartRequest? = null,
+        pinJustVerified: Boolean = false
+    ) {
         // Block switching if a run has data that hasn't been exported
         val hasUnexportedData = workoutRecorder.getDataPointCount() > 0 && !workoutDataExported
         if (hasUnexportedData || workoutRecorder.isRecording) {
             Toast.makeText(this, R.string.toast_cannot_switch_during_run, Toast.LENGTH_SHORT).show()
             return
+        }
+
+        // Set the flag only once the switch is actually going to restart.
+        // Setting it earlier would skip the next startup PIN if this switch is blocked.
+        if (pinJustVerified) {
+            ProfileManager.setAuthenticatedSwitch(applicationContext)
         }
 
         // Close all DB connections before switching
@@ -1495,6 +1548,7 @@ class HUDService : Service(),
         Handler(Looper.getMainLooper()).postDelayed({
             val restartIntent = Intent(appContext, HUDService::class.java).apply {
                 action = ACTION_SHOW_HUD
+                putPendingStart(pendingStart)
             }
             appContext.startForegroundService(restartIntent)
         }, 200)
@@ -1510,7 +1564,12 @@ class HUDService : Service(),
      */
     private fun showStartupPinChallenge() {
         val profile = ProfileManager.getActiveProfile(applicationContext)
-        if (profile.pinHash == null) { showHud(); return }
+        if (profile.pinHash == null) {
+            startupPinBlocking = false
+            showHud()
+            runAuthorizedStartIfReady()
+            return
+        }
 
         val pinDialog = PinDialogManager(this, windowManager)
 
@@ -1521,7 +1580,9 @@ class HUDService : Service(),
                 onPinEntered = { pin ->
                     if (ProfileManager.verifyPin(applicationContext, profile.id, pin)) {
                         Log.d(TAG, "Startup PIN challenge passed for ${profile.name}")
+                        startupPinBlocking = false
                         showHud()
+                        runAuthorizedStartIfReady()
                     } else {
                         Toast.makeText(this, R.string.toast_incorrect_pin, Toast.LENGTH_SHORT).show()
                         promptPin()
@@ -1529,12 +1590,223 @@ class HUDService : Service(),
                 },
                 onCancelled = {
                     Log.d(TAG, "Startup PIN challenge cancelled — falling back to Guest")
+                    authorizedPendingStart = null
+                    startupPinBlocking = false
                     handleProfileSwitch(ProfileManager.GUEST_PROFILE_ID)
                 }
             )
         }
 
         promptPin()
+    }
+
+    // ==================== Fresh-start profile gate ====================
+
+    private fun beltPhase(): BeltPhase {
+        return when (state.treadmillWorkoutState) {
+            WorkoutState.WORKOUT_STATE_PAUSED -> BeltPhase.PAUSED
+            WorkoutState.WORKOUT_STATE_RUNNING -> BeltPhase.RUNNING
+            else -> BeltPhase.IDLE
+        }
+    }
+
+    private fun beltPhaseOf(workoutState: WorkoutState): BeltPhase {
+        return when (workoutState) {
+            WorkoutState.WORKOUT_STATE_PAUSED -> BeltPhase.PAUSED
+            WorkoutState.WORKOUT_STATE_RUNNING -> BeltPhase.RUNNING
+            else -> BeltPhase.IDLE
+        }
+    }
+
+    /** A run already underway keeps the profile that started it. */
+    private fun sessionActive(): Boolean {
+        val engine = workoutEngineManager.getState()
+        val engineActive = engine is WorkoutExecutionState.Running || engine is WorkoutExecutionState.Paused
+        val runOpen = workoutRecorder.isRecording ||
+            (workoutRecorder.getDataPointCount() > 0 && !workoutDataExported)
+        return engineActive || runOpen
+    }
+
+    /**
+     * Show the profile list when this is a fresh start. [onProceed] runs only
+     * when no confirmation is required (resume, already running, in-progress session).
+     */
+    private fun openProfileGate(phase: BeltPhase, request: StartRequest, onProceed: () -> Unit) {
+        when (profileStartController.onStartRequested(
+            phase,
+            sessionActive(),
+            state.isStartingWorkoutProgrammatically.get(),
+            request
+        )) {
+            is GateResult.Proceed -> onProceed()
+            GateResult.ShowPicker -> showProfileStartPicker()
+            GateResult.AlreadyShowing -> Log.d(TAG, "Profile selection already showing — belt stays stopped")
+        }
+    }
+
+    private fun showProfileStartPicker() {
+        val dialog = profileStartDialog ?: ProfileStartDialog(this, windowManager).also {
+            profileStartDialog = it
+        }
+        popupManager.closeAllPopups()
+        val shown = dialog.show(
+            profiles = ProfileManager.getAllProfiles(this),
+            activeProfileId = ProfileManager.getActiveProfileId(this),
+            screenWidth = state.screenWidth,
+            screenHeight = state.screenHeight,
+            onProfileChosen = { profile -> onStartProfileChosen(profile) },
+            onCancelled = { cancelProfileStart() }
+        )
+        if (!shown) cancelProfileStart()
+    }
+
+    private fun onStartProfileChosen(profile: UserProfile) {
+        when (val result = profileStartController.onProfileConfirmed(
+            activeProfileId = ProfileManager.getActiveProfileId(this),
+            selectedProfileId = profile.id,
+            selectedProfileName = profile.name,
+            pinHash = profile.pinHash,
+            enteredPin = null
+        )) {
+            ConfirmResult.NeedPin -> showStartPin(profile)
+            is ConfirmResult.Accepted -> applyAcceptedStart(result)
+            else -> Log.d(TAG, "Profile was not accepted ($result) — belt stays stopped")
+        }
+    }
+
+    private fun showStartPin(profile: UserProfile) {
+        val dialog = profileStartPinDialog ?: PinDialogManager(this, windowManager).also {
+            profileStartPinDialog = it
+        }
+        dialog.showPinDialog(
+            profileName = profile.name,
+            title = getString(R.string.pin_dialog_title_enter),
+            onPinEntered = { pin ->
+                when (val result = profileStartController.onProfileConfirmed(
+                    activeProfileId = ProfileManager.getActiveProfileId(this),
+                    selectedProfileId = profile.id,
+                    selectedProfileName = profile.name,
+                    pinHash = profile.pinHash,
+                    enteredPin = pin
+                )) {
+                    is ConfirmResult.Accepted -> applyAcceptedStart(result)
+                    ConfirmResult.WrongPin, ConfirmResult.InvalidPin -> {
+                        Toast.makeText(this, R.string.toast_incorrect_pin, Toast.LENGTH_SHORT).show()
+                        showStartPin(profile)
+                    }
+                    ConfirmResult.NeedPin -> showStartPin(profile)
+                    ConfirmResult.NotAwaiting -> Unit
+                }
+            },
+            onCancelled = {
+                // Back to the list. The belt has not started.
+                showProfileStartPicker()
+            }
+        )
+        if (!dialog.isShowing) showProfileStartPicker()
+    }
+
+    private fun applyAcceptedStart(result: ConfirmResult.Accepted) {
+        dismissProfileStartUi()
+        if (!result.switchesProfile) {
+            when (val request = result.request) {
+                StartRequest.Physical -> launchFreshPhysicalStart()
+                is StartRequest.Pace -> {
+                    val continuation = paceStartContinuation
+                    paceStartContinuation = null
+                    if (continuation != null) continuation() else popupManager.startBeltNow(request.adjustedKph)
+                }
+                is StartRequest.Workout -> beginLoadedWorkout(request.workoutId)
+                null -> Log.d(TAG, "Accepted profile with nothing to start")
+            }
+            return
+        }
+
+        paceStartContinuation = null
+        val pending = result.request
+        if (pending == null) {
+            Toast.makeText(
+                this,
+                getString(R.string.toast_workout_not_on_profile, result.profileName),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        handleProfileSwitch(
+            result.profileId,
+            pendingStart = pending,
+            pinJustVerified = result.unlockedWithPin
+        )
+    }
+
+    private fun cancelProfileStart() {
+        paceStartContinuation = null
+        profileStartController.onCancel()
+        dismissProfileStartUi()
+        Log.d(TAG, "Profile start cancelled — belt stays stopped")
+    }
+
+    private fun dismissProfileStartUi() {
+        profileStartDialog?.dismiss()
+        profileStartPinDialog?.dismissDialog()
+    }
+
+    private fun launchFreshPhysicalStart() {
+        serviceScope.launch(Dispatchers.IO) {
+            telemetryManager.startFreshWorkout()
+        }
+    }
+
+    private fun performUngatedPhysical(phase: BeltPhase) {
+        serviceScope.launch(Dispatchers.IO) {
+            if (phase == BeltPhase.PAUSED) {
+                telemetryManager.resumeTreadmill()
+            } else {
+                telemetryManager.startPreloadedWorkout()
+            }
+        }
+    }
+
+    private fun beginLoadedWorkout(workoutId: Long) {
+        startNewRun()
+        workoutEngineManager.loadAndStartWorkout(workoutId) { }
+    }
+
+    private fun runAuthorizedStartIfReady() {
+        if (startupPinBlocking) return
+        val pending = authorizedPendingStart ?: return
+        if (!treadmillReady) return
+        authorizedPendingStart = null
+        Log.d(TAG, "Running authorized start: $pending")
+        when (pending) {
+            StartRequest.Physical -> launchFreshPhysicalStart()
+            is StartRequest.Pace -> popupManager.startBeltNow(pending.adjustedKph)
+            is StartRequest.Workout -> beginLoadedWorkout(pending.workoutId)
+        }
+    }
+
+    private fun pendingStartFrom(intent: Intent?): StartRequest? {
+        return when (intent?.getStringExtra(EXTRA_PENDING_START)) {
+            PENDING_START_PHYSICAL -> StartRequest.Physical
+            PENDING_START_PACE -> {
+                if (intent.hasExtra(EXTRA_PENDING_SPEED_KPH)) {
+                    StartRequest.Pace(intent.getDoubleExtra(EXTRA_PENDING_SPEED_KPH, 0.0))
+                } else {
+                    null
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun Intent.putPendingStart(request: StartRequest?) {
+        when (request) {
+            StartRequest.Physical -> putExtra(EXTRA_PENDING_START, PENDING_START_PHYSICAL)
+            is StartRequest.Pace -> {
+                putExtra(EXTRA_PENDING_START, PENDING_START_PACE)
+                putExtra(EXTRA_PENDING_SPEED_KPH, request.adjustedKph)
+            }
+            is StartRequest.Workout, null -> Unit
+        }
     }
 
     // ==================== Free Run Confirmation Dialog ====================
@@ -1573,7 +1845,7 @@ class HUDService : Service(),
                 // Save any existing data and clear (no run data should ever be lost)
                 saveAndClearRun(workoutName)
                 // Start the belt at the selected speed
-                popupManager.startBeltAtSpeed(selectedSpeedKph)
+                popupManager.startBeltNow(selectedSpeedKph)
             }
         }
         buttonsRow.addView(freeRunBtn)
@@ -2184,6 +2456,18 @@ class HUDService : Service(),
                 // (GlassOS sends IDLE after restart, but our run is still in memory)
                 state.isReconnecting.set(true)
             }
+        }
+    }
+
+    override fun onTreadmillReady() {
+        treadmillReady = true
+        runAuthorizedStartIfReady()
+    }
+
+    override fun onManualStartRequested(workoutState: WorkoutState) {
+        val phase = beltPhaseOf(workoutState)
+        openProfileGate(phase, StartRequest.Physical) {
+            performUngatedPhysical(phase)
         }
     }
 
@@ -3548,6 +3832,8 @@ class HUDService : Service(),
         }
 
         // Clean up all managers and dialogs
+        dismissProfileStartUi()
+        profileStartController.onCancel()
         dismissFreeRunDialog()
         dismissResumeRunDialog()
         dismissCertificateErrorDialog()

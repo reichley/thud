@@ -42,6 +42,15 @@ class TelemetryManager(
         fun onSpeedUpdate(kph: Double)
         fun onInclineUpdate(percent: Double)
         fun onElapsedTimeUpdate(seconds: Int)
+
+        /** Physical Start pressed. Do not start the belt here. */
+        fun onManualStartRequested(workoutState: WorkoutState)
+
+        /**
+         * Connection is up and the free-run preload has finished.
+         * A profile-gated start that was waiting on the restart can run now.
+         */
+        fun onTreadmillReady()
     }
 
     var listener: Listener? = null
@@ -127,6 +136,7 @@ class TelemetryManager(
 
                     // Pre-load a free run workout so physical Start button works
                     preloadFreeRunWorkout()
+                    mainHandler.post { listener?.onTreadmillReady() }
 
                     // HR auto-connect is now handled by HrSensorManager (direct BLE)
 
@@ -291,6 +301,45 @@ class TelemetryManager(
     }
 
     /**
+     * Start the already-preloaded workout. Used for resume-adjacent physical
+     * presses that are not a fresh start (the belt may already be running).
+     */
+    fun startPreloadedWorkout(): Boolean {
+        val success = glassOsClient?.startPreloadedWorkout() ?: false
+        Log.d(TAG, "Start preloaded workout: $success")
+        return success
+    }
+
+    /**
+     * Fresh start after a profile was confirmed. Tries the preloaded workout,
+     * then a quick start if that preload is gone.
+     */
+    fun startFreshWorkout(): Boolean {
+        val client = glassOsClient
+        if (client == null) {
+            Log.e(TAG, "startFreshWorkout: client is null")
+            return false
+        }
+        if (client.startPreloadedWorkout()) {
+            Log.d(TAG, "Fresh start used the preloaded workout")
+            return true
+        }
+        Log.w(TAG, "Preloaded start failed — quick starting")
+        val success = client.quickStartWorkout()
+        Log.d(TAG, "Quick start fallback: $success")
+        return success
+    }
+
+    /**
+     * Resume a paused treadmill workout.
+     */
+    fun resumeTreadmill(): Boolean {
+        val success = glassOsClient?.resumeWorkout() ?: false
+        Log.d(TAG, "Resume treadmill: $success")
+        return success
+    }
+
+    /**
      * Pause the treadmill workout (belt stops but workout continues).
      */
     fun pauseTreadmill(): Boolean {
@@ -423,9 +472,10 @@ class TelemetryManager(
         listener?.onWorkoutStateChanged(workoutState, previousState)
     }
 
-    override fun onManualStartRequested() {
-        Log.d(TAG, "Manual start requested (physical Start button)")
-        // The GlassOsClient already handles calling Start() on the preloaded workout.
-        // The workout state will transition to RUNNING, which HUDService handles.
+    override fun onManualStartRequested(workoutState: WorkoutState) {
+        Log.d(TAG, "Manual start requested (physical Start button), state=$workoutState")
+        mainHandler.post {
+            listener?.onManualStartRequested(workoutState)
+        }
     }
 }

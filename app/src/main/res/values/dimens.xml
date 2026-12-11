@@ -230,9 +230,23 @@
     <dimen name="remote_blink_duration_ms">200dp</dimen>
 
     <!-- ==================== PIN Dialog ==================== -->
+    <!-- Top-aligned so the numeric keyboard on a 1920×1080 console does not cover it. -->
 
     <item name="pin_dialog_width_fraction" format="float" type="dimen">0.35</item>
-    <dimen name="pin_dialog_input_height">48dp</dimen>
+    <dimen name="pin_dialog_input_height">56dp</dimen>
+    <dimen name="pin_dialog_input_text_size">24sp</dimen>
+    <dimen name="pin_dialog_top_offset">48dp</dimen>
+
+    <!-- ==================== Profile start gate ==================== -->
+    <!-- 0.42 of 1920px is a wide touch list. The list scrolls inside 0.55 of 1080px. -->
+
+    <item name="profile_start_width_fraction" format="float" type="dimen">0.42</item>
+    <item name="profile_start_list_max_fraction" format="float" type="dimen">0.55</item>
+    <dimen name="profile_start_row_height">72dp</dimen>
+    <dimen name="profile_start_row_text_size">24sp</dimen>
+    <dimen name="profile_start_badge_text_size">16sp</dimen>
+    <dimen name="profile_start_icon_size">28dp</dimen>
+    <dimen name="profile_start_row_padding_horizontal">16dp</dimen>
 
     <!-- ==================== User Button &amp; Dropdown ==================== -->
 

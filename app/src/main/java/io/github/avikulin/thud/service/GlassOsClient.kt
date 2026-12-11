@@ -225,7 +225,12 @@ class GlassOsClient(
         fun onWorkoutStateChanged(state: WorkoutState)
         fun onConnectionStateChanged(connected: Boolean, message: String)
         fun onError(error: String)
-        fun onManualStartRequested() {}  // Physical Start button pressed
+        /**
+         * Physical Start was pressed. [workoutState] is the treadmill state at
+         * that moment. The listener decides resume vs fresh start. This method
+         * must not start the belt itself — a fresh start waits for a profile.
+         */
+        fun onManualStartRequested(workoutState: WorkoutState) {}
     }
 
     private var listener: TelemetryListener? = null
@@ -413,8 +418,8 @@ class GlassOsClient(
 
     /**
      * Subscribe to manual start requests (physical Start button presses).
-     * When the physical Start button is pressed, GlassOS sends a notification through this subscription.
-     * We respond by calling Resume() if paused, or Start() to begin the preloaded workout.
+     * GlassOS only notifies us. Resume vs start is decided by the listener so a
+     * fresh start can wait for a profile before the belt moves.
      */
     fun subscribeToManualStart() {
         val empty = Empty.getDefaultInstance()
@@ -422,27 +427,14 @@ class GlassOsClient(
             override fun onNext(value: BooleanResponse) {
                 if (value.value) {
                     Log.d(TAG, "Manual start requested (physical Start button pressed)")
-                    // Notify the listener
-                    listener?.onManualStartRequested()
-                    try {
-                        // Check treadmill state: resume if paused, start if idle
-                        val currentState = workoutBlockingStub?.getWorkoutState(empty)?.workoutState
-                        if (currentState == WorkoutState.WORKOUT_STATE_PAUSED) {
-                            Log.d(TAG, "Manual start: treadmill paused, resuming...")
-                            val result = workoutBlockingStub?.resume(empty)
-                            val success = result?.hasSuccess() == true && result.success
-                            Log.d(TAG, "Manual start: resume result=$success")
-                        } else {
-                            val startResponse = programmedWorkoutStub?.start(empty)
-                            if (startResponse?.hasSuccess() == true && startResponse.success) {
-                                Log.d(TAG, "Manual start: workout started successfully")
-                            } else {
-                                Log.e(TAG, "Manual start: failed to start workout")
-                            }
-                        }
+                    val currentState = try {
+                        workoutBlockingStub?.getWorkoutState(empty)?.workoutState
+                            ?: WorkoutState.WORKOUT_STATE_UNKNOWN
                     } catch (e: Exception) {
-                        Log.e(TAG, "Manual start: error: ${e.message}")
+                        Log.e(TAG, "Manual start: state read failed: ${e.message}")
+                        WorkoutState.WORKOUT_STATE_UNKNOWN
                     }
+                    listener?.onManualStartRequested(currentState)
                 }
             }
 
@@ -507,19 +499,32 @@ class GlassOsClient(
                 return false
             }
 
-            // Now start the workout
-            val empty = Empty.getDefaultInstance()
-            val startResponse = programmedWorkoutStub?.start(empty)
-            if (startResponse?.hasSuccess() == true && startResponse.success) {
-                Log.d(TAG, "QuickStartWorkout: started successfully")
-                return true
-            } else {
-                Log.e(TAG, "QuickStartWorkout: start failed")
-                return false
-            }
+            return startPreloadedWorkout()
         } catch (e: Exception) {
             Log.e(TAG, "QuickStartWorkout failed: ${e.message}")
             listener?.onError("QuickStartWorkout: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Start the workout that [preloadFreeRunWorkout] already loaded.
+     * Does not clear or replace segments.
+     */
+    fun startPreloadedWorkout(): Boolean {
+        return try {
+            val empty = Empty.getDefaultInstance()
+            val startResponse = programmedWorkoutStub?.start(empty)
+            val success = startResponse?.hasSuccess() == true && startResponse.success
+            if (success) {
+                Log.d(TAG, "StartPreloadedWorkout: started")
+            } else {
+                Log.e(TAG, "StartPreloadedWorkout: start failed")
+            }
+            success
+        } catch (e: Exception) {
+            Log.e(TAG, "StartPreloadedWorkout failed: ${e.message}")
+            listener?.onError("StartPreloadedWorkout: ${e.message}")
             false
         }
     }
