@@ -4,9 +4,10 @@ import android.content.Context
 import android.text.InputType
 import android.util.Log
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -87,11 +88,16 @@ class PinDialogManager(
         }
         container.addView(pinLabel)
 
-        // PIN input field (digits-only keyboard, masked display)
+        // PIN input field (digits-only keyboard, masked display).
+        // NO_EXTRACT_UI keeps the console from replacing this overlay with a
+        // fullscreen IME extract on the 1920×1080 NordicTrack panel.
         val pinInput = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            maxLines = 1
+            isSingleLine = true
             setTextColor(textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextSize)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.pin_dialog_input_text_size))
             setBackgroundColor(inputBgColor)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -120,44 +126,58 @@ class PinDialogManager(
         }
         buttonRow.addView(spacer)
 
-        // OK button
-        val okButton = OverlayHelper.createStyledButton(context, context.getString(R.string.btn_ok)) {
+        fun submitPin() {
             val pin = pinInput.text.toString()
             if (!ProfileManager.isValidPinFormat(pin)) {
                 Toast.makeText(context, R.string.toast_pin_invalid_length, Toast.LENGTH_SHORT).show()
                 pinInput.text.clear()
-                return@createStyledButton
+                return
             }
             dismissDialog()
             onPinEntered(pin)
+        }
+
+        pinInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                submitPin()
+                true
+            } else {
+                false
+            }
+        }
+        OverlayHelper.attachSoftKeyboard(pinInput)
+
+        // OK button
+        val okButton = OverlayHelper.createStyledButton(context, context.getString(R.string.btn_ok)) {
+            submitPin()
         }
         buttonRow.addView(okButton)
 
         container.addView(buttonRow)
 
-        // Create overlay params — focusable so the EditText keyboard works, touchModal to block background
+        // Focusable, no FLAG_ALT_FOCUSABLE_IM (that flag hides LatinIME on the console).
+        // ADJUST_PAN plus a top offset keeps the field above the keyboard on 1920×1080.
         val dialogWidth = OverlayHelper.calculateWidth(
             screenWidth,
             resources.getFloat(R.dimen.pin_dialog_width_fraction)
         )
         val params = OverlayHelper.createOverlayParams(
             width = dialogWidth,
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             focusable = true,
-            touchModal = true
+            touchModal = true,
+            y = resources.getDimensionPixelSize(R.dimen.pin_dialog_top_offset)
         ).apply {
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
         }
 
         try {
             windowManager.addView(container, params)
             dialogView = container
 
-            // Auto-focus the PIN field and show keyboard
             pinInput.requestFocus()
-            pinInput.post {
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                imm.showSoftInput(pinInput, InputMethodManager.SHOW_FORCED)
-            }
+            OverlayHelper.showSoftKeyboard(pinInput)
 
             Log.d(TAG, "PIN dialog shown for profile: $profileName")
         } catch (e: Exception) {
@@ -171,9 +191,7 @@ class PinDialogManager(
     fun dismissDialog() {
         dialogView?.let { view ->
             try {
-                // Hide keyboard before removing the view (SHOW_FORCED doesn't auto-dismiss)
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                imm.hideSoftInputFromWindow(view.windowToken, 0)
+                OverlayHelper.hideSoftKeyboard(view)
                 windowManager.removeView(view)
             } catch (e: Exception) {
                 Log.e(TAG, "Error removing PIN dialog: ${e.message}")

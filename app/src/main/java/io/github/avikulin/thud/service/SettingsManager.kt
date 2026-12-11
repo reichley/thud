@@ -892,7 +892,9 @@ class SettingsManager(
             editUsername?.let { OverlayHelper.attachSoftKeyboard(it) }
             topRow.addView(editUsername)
 
-            // PIN buttons (not for Guest)
+            // PIN buttons (not for Guest).
+            // This is the only PIN store: ProfileManager.setPin writes the hash that
+            // the fresh-start profile gate checks. Do not add a second PIN.
             if (!isGuest) {
                 val hasPin = ProfileManager.hasPin(service, activeProfile.id)
                 if (hasPin) {
