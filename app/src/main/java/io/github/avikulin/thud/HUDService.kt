@@ -2640,7 +2640,7 @@ class HUDService : Service(),
                 Log.d(TAG, "Treadmill RUNNING - starting free run")
                 chartManager.clearPlannedSegments()  // Reset to free run mode
                 startNewRun()
-                // Metric: 3.0 km/h. Imperial: exactly 2.0 mph. setTreadmillSpeed clamps to the console.
+                // Metric: 3.0 km/h. Imperial: exactly 1.0 mph. setTreadmillSpeed clamps to the console.
                 telemetryManager.setTreadmillSpeed(Units.freeRunStartKph())
                 telemetryManager.setTreadmillIncline(0.0)  // 0% shown; adjustment applied on the way to GlassOS
             }
