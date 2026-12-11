@@ -1,11 +1,17 @@
 package io.github.avikulin.thud.service
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -174,5 +180,76 @@ object OverlayHelper {
      */
     fun calculateHeight(screenHeight: Int, fraction: Float): Int {
         return (screenHeight * fraction).toInt()
+    }
+
+    /**
+     * Let an [EditText] inside a [WindowManager] overlay take focus and open
+     * the soft keyboard on tap.
+     *
+     * The settings dialog is a `TYPE_APPLICATION_OVERLAY` window. On the
+     * NordicTrack console, LatinIME ignores an implicit focus request from
+     * that window, so a tap has to call [showSoftKeyboard] explicitly. The
+     * window itself must be created focusable (no `FLAG_NOT_FOCUSABLE`, and
+     * no `FLAG_ALT_FOCUSABLE_IM`) with a `softInputMode` that pans for the IME.
+     *
+     * [onFocusChanged] runs after the keyboard show/hide is scheduled, so the
+     * caller can commit the field without dismissing the keyboard when focus
+     * moves to another text field.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    fun attachSoftKeyboard(
+        editText: EditText,
+        onFocusChanged: ((hasFocus: Boolean) -> Unit)? = null
+    ) {
+        editText.isFocusable = true
+        editText.isFocusableInTouchMode = true
+        editText.showSoftInputOnFocus = true
+        editText.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        editText.setOnTouchListener { v, event ->
+            if (event.action == MotionEvent.ACTION_UP) {
+                showSoftKeyboard(v)
+            }
+            false
+        }
+        editText.setOnFocusChangeListener { v, hasFocus ->
+            if (hasFocus) {
+                showSoftKeyboard(v)
+            } else {
+                // Wait until the next focus is known. Moving from one profile
+                // field to another should keep the keyboard up.
+                v.post {
+                    if (v.rootView.findFocus() !is EditText) {
+                        hideSoftKeyboard(v)
+                    }
+                }
+            }
+            onFocusChanged?.invoke(hasFocus)
+        }
+    }
+
+    /**
+     * Show the IME for [view]. Safe to call from a tap on an overlay EditText.
+     * `SHOW_FORCED` is required: LatinIME does not attach to an overlay window
+     * for `SHOW_IMPLICIT` alone. The insets-controller call is the current API;
+     * the forced show is what the console actually honors.
+     */
+    @Suppress("DEPRECATION")
+    fun showSoftKeyboard(view: View) {
+        if (!view.isFocused) {
+            view.requestFocus()
+        }
+        view.post {
+            if (!view.isAttachedToWindow || !view.isFocused || view.windowToken == null) return@post
+            view.windowInsetsController?.show(WindowInsets.Type.ime())
+            val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(view, InputMethodManager.SHOW_FORCED)
+        }
+    }
+
+    /** Hide the IME attached to [view]'s window. */
+    fun hideSoftKeyboard(view: View) {
+        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(view.windowToken, 0)
+        view.windowInsetsController?.hide(WindowInsets.Type.ime())
     }
 }

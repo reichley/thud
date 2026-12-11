@@ -76,6 +76,10 @@
     <dimen name="settings_label_width">120dp</dimen>
     <dimen name="settings_spinner_width">100dp</dimen>
     <dimen name="settings_spinner_label_size">11sp</dimen>
+    <!-- User-tab text fields. 125% of the spinner they replaced (100dp × 48dp, 16sp). -->
+    <dimen name="settings_profile_input_width">125dp</dimen>
+    <dimen name="settings_profile_input_height">60dp</dimen>
+    <dimen name="settings_profile_input_text_size">20sp</dimen>
 
     <!-- ==================== Workout Panel ==================== -->
 
