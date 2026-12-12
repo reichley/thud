@@ -13,6 +13,7 @@ import com.garmin.fit.*
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.roundToInt
 
 /**
  * Exports workout data to Garmin FIT format files.
@@ -102,6 +103,15 @@ class FitFileExporter(private val context: Context?) {
 
     companion object {
         private const val TAG = "FitFileExporter"
+
+        /**
+         * FIT total_ascent is whole meters. Round so a gain under 1 m is kept,
+         * and never write a negative climb.
+         */
+        internal fun totalAscentMeters(meters: Double): Int {
+            if (!meters.isFinite()) return 0
+            return meters.roundToInt().coerceAtLeast(0)
+        }
         private const val MIME_TYPE = "application/octet-stream"
 
         // FIT timestamp epoch: 1989-12-31 00:00:00 UTC
@@ -1496,7 +1506,7 @@ class FitFileExporter(private val context: Context?) {
         lap.setTotalElapsedTime((totalElapsedMs / 1000.0).toFloat())
         lap.setTotalTimerTime((totalTimerMs / 1000.0).toFloat())
         lap.setTotalDistance(totalDistanceM.toFloat())
-        lap.setTotalAscent(totalAscent.toInt())
+        lap.setTotalAscent(totalAscentMeters(totalAscent))
         lap.setAvgGrade(avgGrade.toFloat())
 
         if (avgHeartRate > 0) {
@@ -1598,7 +1608,7 @@ class FitFileExporter(private val context: Context?) {
         session.setTotalElapsedTime((totalElapsedMs / 1000.0).toFloat())
         session.setTotalTimerTime((totalTimerMs / 1000.0).toFloat())
         session.setTotalDistance(totalDistanceM.toFloat())
-        session.setTotalAscent(totalAscent.toInt())
+        session.setTotalAscent(totalAscentMeters(totalAscent))
         session.setAvgGrade(avgGrade.toFloat())
 
         if (avgHeartRate > 0) {
