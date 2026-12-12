@@ -15,6 +15,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.util.HeartRateZones
 import io.github.avikulin.thud.util.PowerZones
+import io.github.avikulin.thud.util.VentilationZones
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.Units
@@ -128,6 +129,7 @@ class HUDDisplayManager(
 
     enum class RemoteButtonState { NO_PERMISSION, OFF, MODE1, MODE2 }
     private val zoneColors = IntArray(6)  // Zone 0-5 colors (shared by HR and Power zones)
+    private val veZoneColors = IntArray(5)  // VE zone 0 (no data) plus Endurance, VT1, VT2, VO2 Max
 
     val isVisible: Boolean
         get() = state.isHudVisible.get()
@@ -229,6 +231,9 @@ class HUDDisplayManager(
             colorRemoteMode2Tint = ContextCompat.getColor(service, R.color.remote_mode2_tint)
             for (zone in 0..5) {
                 zoneColors[zone] = ContextCompat.getColor(service, HeartRateZones.getZoneColorResId(zone))
+            }
+            for (zone in 0..4) {
+                veZoneColors[zone] = ContextCompat.getColor(service, VentilationZones.getZoneColorResId(zone))
             }
             colorDfaAerobic = ContextCompat.getColor(service, R.color.dfa_zone_aerobic)
             colorDfaTransition = ContextCompat.getColor(service, R.color.dfa_zone_transition)
@@ -621,7 +626,21 @@ class HUDDisplayManager(
             tvBreathingValue?.text = value
             tvBreathingLabel?.text = label
             tvBreathingUnit?.text = unit
-            breathingBox?.setBackgroundColor(zoneColors[1])
+            // Minute ventilation follows the same tile-color rule as HR and power:
+            // the background is the current zone. Breath rate and tidal volume stay
+            // on the neutral zone color, the way cadence stays neutral on the foot pod.
+            val bgColor = if (metric == TymewearManager.METRIC_MINUTE_VENTILATION) {
+                val zone = VentilationZones.getZone(
+                    state.tymeMinuteVolume,
+                    state.veZoneVt1,
+                    state.veZoneVt2,
+                    state.veZoneVo2Max
+                )
+                veZoneColors[zone]
+            } else {
+                zoneColors[1]
+            }
+            breathingBox?.setBackgroundColor(bgColor)
             tvBreathingLabel?.setTextColor(colorTextPrimary)
             tvBreathingValue?.setTextColor(colorTextPrimary)
             tvBreathingUnit?.setTextColor(colorTextPrimary)

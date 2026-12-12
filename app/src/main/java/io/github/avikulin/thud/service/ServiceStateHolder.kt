@@ -4,6 +4,7 @@ import com.ifit.glassos.workout.WorkoutState
 import io.github.avikulin.thud.util.DfaAlpha1Calculator
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.SpeedCalibrationManager
+import io.github.avikulin.thud.util.VentilationZones
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
@@ -212,6 +213,12 @@ class ServiceStateHolder {
         powerZone4Start = kotlin.math.round(powerZone4StartPercent * userFtpWatts / 100.0).toInt()
         powerZone5Start = kotlin.math.round(powerZone5StartPercent * userFtpWatts / 100.0).toInt()
     }
+
+    // Minute ventilation thresholds in vol/min (absolute, not a percent of a threshold).
+    // Endurance < VT1, VT1 <= x < VT2, VT2 <= x < VO2 Max, x >= VO2 Max.
+    @Volatile var veZoneVt1 = VentilationZones.DEFAULT_VT1
+    @Volatile var veZoneVt2 = VentilationZones.DEFAULT_VT2
+    @Volatile var veZoneVo2Max = VentilationZones.DEFAULT_VO2_MAX
 
     // Workout editor defaults
     @Volatile var thresholdPaceKph = 10.0  // User's threshold pace (6:00/km default)
