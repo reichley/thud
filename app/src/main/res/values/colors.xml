@@ -70,13 +70,19 @@
     <color name="chart_incline">#AD7EFF</color>
     <color name="chart_incline_dim">#5A4080</color>
 
-    <!-- HR: bright for toggle symbol, dim for toggle background (line uses zone colors) -->
+    <!-- HR toggle: bright symbol, dim background. The live line uses chart_hr_line. -->
     <color name="chart_hr">#FF4444</color>
     <color name="chart_hr_dim">#802222</color>
+    <!-- Live HR trace and its diamond. Lighter than #FF4444 so it stays red on
+         the dark chart instead of falling back to Zone 1 grey. -->
+    <color name="chart_hr_line">#FF7A7A</color>
 
-    <!-- Power: bright for toggle symbol, dim for toggle background (line uses zone colors) -->
+    <!-- Power toggle: bright symbol, dim background. The live line uses chart_power_line. -->
     <color name="chart_power">#44FF44</color>
     <color name="chart_power_dim">#228022</color>
+    <!-- Live power trace and its diamond. Lighter than #44FF44, and distinct from
+         speed #FFCA28 and minute ventilation #7EEBFF. -->
+    <color name="chart_power_line">#7CFF8A</color>
 
     <!-- Minute ventilation: light cyan. Distinct from speed #FFCA28, incline #AD7EFF,
          HR #FF4444, HR zone 2 #4488FF, zone 1 #9999B8, power #44FF44, and axis #AAAAC8. -->

@@ -29,6 +29,7 @@ import io.github.avikulin.thud.ui.components.TouchSpinner
 import io.github.avikulin.thud.util.InclineMapping
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.SpeedCalibrationManager
+import io.github.avikulin.thud.util.VentilationZones
 import io.github.avikulin.thud.util.UnitSystem
 import io.github.avikulin.thud.util.Units
 import io.github.avikulin.thud.util.UserProfileInput
@@ -121,6 +122,10 @@ class SettingsManager(
         const val PREF_POWER_ZONE3_START_PERCENT = "power_zone2_max_percent"
         const val PREF_POWER_ZONE4_START_PERCENT = "power_zone3_max_percent"
         const val PREF_POWER_ZONE5_START_PERCENT = "power_zone4_max_percent"
+        // Minute ventilation thresholds (vol/min). Per-profile, same prefs file as HR/Power.
+        const val PREF_VE_ZONE_VT1 = "ve_zone_vt1"
+        const val PREF_VE_ZONE_VT2 = "ve_zone_vt2"
+        const val PREF_VE_ZONE_VO2_MAX = "ve_zone_vo2_max"
 
         // HR auto-adjust settings
         const val PREF_HR_TREND_WINDOW_SECONDS = "hr_trend_window_seconds"
@@ -300,6 +305,7 @@ class SettingsManager(
     private var settingsInclinePowerSlider: OneKnobSlider? = null
     private var settingsHrZoneSlider: ZoneSlider? = null
     private var settingsPowerZoneSlider: ZoneSlider? = null
+    private var settingsVeZoneSlider: ZoneSlider? = null
 
     // Tab content containers
     private var dynamicsContent: View? = null
@@ -460,6 +466,15 @@ class SettingsManager(
         state.powerZone3StartPercent = getFloatOrInt(prefs, PREF_POWER_ZONE3_START_PERCENT, DEFAULT_POWER_ZONE3_START_PERCENT)
         state.powerZone4StartPercent = getFloatOrInt(prefs, PREF_POWER_ZONE4_START_PERCENT, DEFAULT_POWER_ZONE4_START_PERCENT)
         state.powerZone5StartPercent = getFloatOrInt(prefs, PREF_POWER_ZONE5_START_PERCENT, DEFAULT_POWER_ZONE5_START_PERCENT)
+
+        val veThresholds = VentilationZones.coerceThresholds(
+            prefs.getFloat(PREF_VE_ZONE_VT1, VentilationZones.DEFAULT_VT1.toFloat()).toDouble(),
+            prefs.getFloat(PREF_VE_ZONE_VT2, VentilationZones.DEFAULT_VT2.toFloat()).toDouble(),
+            prefs.getFloat(PREF_VE_ZONE_VO2_MAX, VentilationZones.DEFAULT_VO2_MAX.toFloat()).toDouble()
+        )
+        state.veZoneVt1 = veThresholds.vt1
+        state.veZoneVt2 = veThresholds.vt2
+        state.veZoneVo2Max = veThresholds.vo2Max
 
         // Recompute cached absolute zone boundaries from updated percentages/thresholds
         state.invalidateHrZoneCaches()
@@ -1988,7 +2003,8 @@ class SettingsManager(
 
     /**
      * Create the Zones tab content.
-     * Contains LTHR spinner + HR zones slider, and FTP spinner + Power zones slider.
+     * Contains LTHR spinner + HR zones slider, FTP spinner + Power zones slider,
+     * and a 4-zone minute ventilation slider.
      */
     private fun createZonesContent(): View {
         val textColor = ContextCompat.getColor(service, R.color.text_primary)
@@ -2018,9 +2034,8 @@ class SettingsManager(
             }
         }
 
-        return LinearLayout(service).apply {
+        val column = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
 
             // ===== HR Zones Section =====
             val hrTitle = TextView(service).apply {
@@ -2111,6 +2126,43 @@ class SettingsManager(
                 }
             }
             addView(settingsPowerZoneSlider)
+
+            // ===== Minute Ventilation Zones (4 zones, 3 dividers, absolute vol/min) =====
+            val veTitle = TextView(service).apply {
+                text = service.getString(R.string.settings_ve_zones_title)
+                setTextColor(textColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = rowSpacing * 2
+                }
+            }
+            addView(veTitle)
+
+            settingsVeZoneSlider = ZoneSlider(service).apply {
+                mode = ZoneSlider.Mode.VE
+                setVeThresholds(state.veZoneVt1, state.veZoneVt2, state.veZoneVo2Max)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = rowSpacing / 2
+                    bottomMargin = rowSpacing
+                }
+            }
+            addView(settingsVeZoneSlider)
+        }
+
+        return ScrollView(service).apply {
+            visibility = View.GONE
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+            addView(column)
         }
     }
 
@@ -3061,6 +3113,14 @@ class SettingsManager(
             state.powerZone5StartPercent = zones[3]
         }
 
+        // Save VE thresholds from the 4-zone slider. Cancel never reaches here.
+        settingsVeZoneSlider?.getVeThresholds()?.let { zones ->
+            val ve = VentilationZones.coerceThresholds(zones[0], zones[1], zones[2])
+            state.veZoneVt1 = ve.vt1
+            state.veZoneVt2 = ve.vt2
+            state.veZoneVo2Max = ve.vo2Max
+        }
+
         // Recompute cached absolute zone boundaries from updated percentages/thresholds
         state.invalidateHrZoneCaches()
         state.invalidatePowerZoneCaches()
@@ -3165,6 +3225,9 @@ class SettingsManager(
             putFloat(PREF_POWER_ZONE3_START_PERCENT, state.powerZone3StartPercent.toFloat())
             putFloat(PREF_POWER_ZONE4_START_PERCENT, state.powerZone4StartPercent.toFloat())
             putFloat(PREF_POWER_ZONE5_START_PERCENT, state.powerZone5StartPercent.toFloat())
+            putFloat(PREF_VE_ZONE_VT1, state.veZoneVt1.toFloat())
+            putFloat(PREF_VE_ZONE_VT2, state.veZoneVt2.toFloat())
+            putFloat(PREF_VE_ZONE_VO2_MAX, state.veZoneVo2Max.toFloat())
 
             // HR auto-adjust parameters
             putInt(PREF_HR_TREND_WINDOW_SECONDS, state.hrTrendWindowSeconds)
@@ -3226,6 +3289,7 @@ class SettingsManager(
         }
         Log.d(TAG, "HR zones saved: Z2>=${state.hrZone2StartPercent}%, Z3>=${state.hrZone3StartPercent}%, Z4>=${state.hrZone4StartPercent}%, Z5>=${state.hrZone5StartPercent}%")
         Log.d(TAG, "Power zones saved: Z2>=${state.powerZone2StartPercent}%, Z3>=${state.powerZone3StartPercent}%, Z4>=${state.powerZone4StartPercent}%, Z5>=${state.powerZone5StartPercent}%")
+        Log.d(TAG, "VE zones saved: VT1=${state.veZoneVt1}, VT2=${state.veZoneVt2}, VO2 Max=${state.veZoneVo2Max}")
 
         listener?.onSettingsSaved()
     }
@@ -3267,6 +3331,7 @@ class SettingsManager(
         checkFitUseStrydSpeed = null
         settingsHrZoneSlider = null
         settingsPowerZoneSlider = null
+        settingsVeZoneSlider = null
 
         // Clean up tab-related references
         dynamicsContent = null

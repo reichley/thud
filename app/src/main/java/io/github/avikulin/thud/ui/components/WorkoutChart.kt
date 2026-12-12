@@ -29,7 +29,9 @@ import kotlin.math.max
 
 /**
  * Custom chart view for displaying workout metrics over time.
- * Shows speed, incline, heart rate (zone-colored), power, and minute ventilation.
+ * Shows speed, incline, heart rate, power, and minute ventilation.
+ * The live heart-rate trace is a fixed light red and the live power trace is a
+ * fixed light green, so Zone 1 does not paint both lines with the same grey.
  * Scales auto-expand as data exceeds current ranges.
  * Minute ventilation uses its own vol/min scale ([ChartVeScale]). The live overlay
  * turns that line on only while Tymewear is connected; this view does not check sensors.
@@ -108,7 +110,6 @@ class WorkoutChart @JvmOverloads constructor(
     private val hrZoneColors = IntArray(6)
     private val hrZoneDimmedColors = IntArray(6)
     private val powerZoneColors = IntArray(6)
-    private val powerZoneDimmedColors = IntArray(6)
 
     // Line visibility flags for toggle buttons.
     // VE defaults off so the editor preview (no sensor stream) keeps its current axes.
@@ -182,14 +183,13 @@ class WorkoutChart @JvmOverloads constructor(
     )
     private val hrSegments = mutableListOf<HRSegment>()
 
-    // Power segments (need separate colors per segment, like HR)
+    // Power segments. The live trace is one light-green color.
     private data class PowerSegment(
         val startX: Float,
         val startY: Float,
         val endX: Float,
         val endY: Float,
-        val color: Int,       // Resolved color (not resource ID)
-        val dimmedColor: Int  // Pre-blended with background for rendering
+        val color: Int
     )
     private val powerSegments = mutableListOf<PowerSegment>()
 
@@ -334,6 +334,8 @@ class WorkoutChart @JvmOverloads constructor(
     private val powerTargetRectColor: Int
     private val powerStripeOverlayColor: Int
     private val veColor: Int
+    private val hrLineColor: Int
+    private val powerLineColor: Int
 
     // Paints
     private val backgroundPaint: Paint
@@ -396,6 +398,8 @@ class WorkoutChart @JvmOverloads constructor(
         powerTargetRectColor = ContextCompat.getColor(context, R.color.chart_power_target_rect)
         powerStripeOverlayColor = ContextCompat.getColor(context, R.color.chart_power_stripe_overlay)
         veColor = ContextCompat.getColor(context, R.color.chart_ve)
+        hrLineColor = ContextCompat.getColor(context, R.color.chart_hr_line)
+        powerLineColor = ContextCompat.getColor(context, R.color.chart_power_line)
 
         // Cache zone colors (must be after backgroundColor is set)
         rebuildZoneColorCache()
@@ -423,6 +427,7 @@ class WorkoutChart @JvmOverloads constructor(
         }
 
         hrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hrLineColor
             style = Paint.Style.STROKE
             strokeWidth = lineWidth  // 1x thickness, drawn on top of power
             strokeCap = Paint.Cap.ROUND
@@ -477,8 +482,9 @@ class WorkoutChart @JvmOverloads constructor(
             style = Paint.Style.FILL
         }
 
-        // Power line paint - solid, wider, dimmed colors (drawn under HR)
+        // Power line paint - solid, wider, light green (drawn under HR)
         powerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = powerLineColor
             style = Paint.Style.STROKE
             strokeWidth = lineWidth * 2f  // 2x thickness
             strokeCap = Paint.Cap.ROUND
@@ -1474,7 +1480,7 @@ class WorkoutChart @JvmOverloads constructor(
                 }
             }
 
-            // HR segments - split at zone boundaries for accurate coloring
+            // HR segments. Every piece is painted with hrLineColor.
             if (i > 0) {
                 val prevPoint = dataPoints[i - 1]
                 val prevBpm = prevPoint.heartRateBpm
@@ -1499,8 +1505,7 @@ class WorkoutChart @JvmOverloads constructor(
     }
 
     /**
-     * Add HR segments between two points, splitting at zone boundaries for accurate coloring.
-     * Each resulting segment is colored by the zone it's actually in.
+     * Add HR segments between two points. Every piece uses [hrLineColor].
      */
     private fun addHrSegmentsWithZoneSplits(startX: Float, startBpm: Double, endX: Float, endBpm: Double) {
         val startZone = getHeartRateZone(startBpm)
@@ -1508,7 +1513,7 @@ class WorkoutChart @JvmOverloads constructor(
 
         if (startZone == endZone) {
             // Same zone - single segment
-            hrSegments.add(HRSegment(startX, hrToY(startBpm), endX, hrToY(endBpm), hrZoneColors[startZone]))
+            hrSegments.add(HRSegment(startX, hrToY(startBpm), endX, hrToY(endBpm), hrLineColor))
             return
         }
 
@@ -1543,7 +1548,7 @@ class WorkoutChart @JvmOverloads constructor(
 
             // Segment from current to crossing
             val segmentZone = getHeartRateZone(currentBpm)
-            hrSegments.add(HRSegment(currentX, hrToY(currentBpm), crossX, hrToY(crossBpm), hrZoneColors[segmentZone]))
+            hrSegments.add(HRSegment(currentX, hrToY(currentBpm), crossX, hrToY(crossBpm), hrLineColor))
 
             currentBpm = crossBpm
             currentX = crossX
@@ -1551,11 +1556,12 @@ class WorkoutChart @JvmOverloads constructor(
 
         // Final segment from last crossing to end
         val finalZone = getHeartRateZone(endBpm)
-        hrSegments.add(HRSegment(currentX, hrToY(currentBpm), endX, hrToY(endBpm), hrZoneColors[finalZone]))
+        hrSegments.add(HRSegment(currentX, hrToY(currentBpm), endX, hrToY(endBpm), hrLineColor))
     }
 
     /**
-     * Add Power segments between two points, splitting at zone boundaries for accurate coloring.
+     * Add Power segments between two points.
+     * The trace uses [powerLineColor] for every piece.
      */
     private fun addPowerSegmentsWithZoneSplits(startX: Float, startWatts: Double, endX: Float, endWatts: Double) {
         val startZone = getPowerZone(startWatts)
@@ -1563,7 +1569,7 @@ class WorkoutChart @JvmOverloads constructor(
 
         if (startZone == endZone) {
             // Same zone - single segment
-            powerSegments.add(PowerSegment(startX, powerToNormalizedY(startWatts), endX, powerToNormalizedY(endWatts), powerZoneColors[startZone], powerZoneDimmedColors[startZone]))
+            powerSegments.add(PowerSegment(startX, powerToNormalizedY(startWatts), endX, powerToNormalizedY(endWatts), powerLineColor))
             return
         }
 
@@ -1595,14 +1601,14 @@ class WorkoutChart @JvmOverloads constructor(
             val crossX = startX + t.toFloat() * (endX - startX)
 
             val segmentZone = getPowerZone(currentWatts)
-            powerSegments.add(PowerSegment(currentX, powerToNormalizedY(currentWatts), crossX, powerToNormalizedY(crossWatts), powerZoneColors[segmentZone], powerZoneDimmedColors[segmentZone]))
+            powerSegments.add(PowerSegment(currentX, powerToNormalizedY(currentWatts), crossX, powerToNormalizedY(crossWatts), powerLineColor))
 
             currentWatts = crossWatts
             currentX = crossX
         }
 
         val finalZone = getPowerZone(endWatts)
-        powerSegments.add(PowerSegment(currentX, powerToNormalizedY(currentWatts), endX, powerToNormalizedY(endWatts), powerZoneColors[finalZone], powerZoneDimmedColors[finalZone]))
+        powerSegments.add(PowerSegment(currentX, powerToNormalizedY(currentWatts), endX, powerToNormalizedY(endWatts), powerLineColor))
     }
 
     // ==================== Coordinate Mapping ====================
@@ -1705,7 +1711,6 @@ class WorkoutChart @JvmOverloads constructor(
             hrZoneColors[zone] = color
             hrZoneDimmedColors[zone] = blendColorWithBackground(color, 0.5f)
             powerZoneColors[zone] = color
-            powerZoneDimmedColors[zone] = blendColorWithBackground(color, 0.5f)
         }
     }
 
@@ -1861,10 +1866,11 @@ class WorkoutChart @JvmOverloads constructor(
             canvas.save()
             canvas.clipRect(chartLeft, chartTop, chartRight, chartBottom)
 
-            // Draw Power, then Incline, then Speed, then VE, then HR (HR on top)
+            // Draw Power, then Incline, then Speed, then VE, then HR (HR on top).
+            // HR and power are series colors, not the zone palette.
             if (showPowerLine) {
+                powerPaint.color = powerLineColor
                 for (segment in powerSegments) {
-                    powerPaint.color = segment.dimmedColor
                     canvas.drawLine(segment.startX, segment.startY, segment.endX, segment.endY, powerPaint)
                 }
             }
@@ -1878,8 +1884,8 @@ class WorkoutChart @JvmOverloads constructor(
                 canvas.drawPath(vePath, vePaint)
             }
             if (showHrLine) {
+                hrPaint.color = hrLineColor
                 for (segment in hrSegments) {
-                    hrPaint.color = segment.color
                     canvas.drawLine(segment.startX, segment.startY, segment.endX, segment.endY, hrPaint)
                 }
             }
@@ -2729,15 +2735,11 @@ class WorkoutChart @JvmOverloads constructor(
             }
         }
 
-        // 3. Power marker (right axis) - use zone color, dimmed like power line
+        // 3. Power marker (right axis) - same light green as the power line
         if (showPowerLine && lastPoint.powerWatts > 0) {
             val y = powerToNormalizedY(lastPoint.powerWatts)
             if (y >= chartTop && y <= chartBottom) {
-                val powerZone = PowerZones.getZone(
-                    lastPoint.powerWatts,
-                    powerZone2Start, powerZone3Start, powerZone4Start, powerZone5Start
-                )
-                markerPaint.color = powerZoneDimmedColors[powerZone]
+                markerPaint.color = powerLineColor
                 drawDiamond(canvas, chartRight, y, markerWidth, markerHeight)
             }
         }
@@ -2750,15 +2752,11 @@ class WorkoutChart @JvmOverloads constructor(
             }
         }
 
-        // 4. HR marker (right axis) - use zone color
+        // 4. HR marker (right axis) - same light red as the heart-rate line
         if (lastPoint.heartRateBpm > 0) {
             val y = hrToY(lastPoint.heartRateBpm)
             if (y >= chartTop && y <= chartBottom) {
-                val hrZone = HeartRateZones.getZone(
-                    lastPoint.heartRateBpm,
-                    hrZone2Start, hrZone3Start, hrZone4Start, hrZone5Start
-                )
-                markerPaint.color = hrZoneColors[hrZone]
+                markerPaint.color = hrLineColor
                 drawDiamond(canvas, chartRight, y, markerWidth, markerHeight)
             }
         }

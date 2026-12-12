@@ -10,13 +10,16 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.R
+import io.github.avikulin.thud.util.VentilationZones
+import io.github.avikulin.thud.util.ZoneDividerMath
 import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Custom slider for configuring 5 zones (HR or Power).
- * Works with percentages of threshold (LTHR or FTP).
- * Shows a horizontal bar divided into 5 colored zones with 4 draggable handles.
+ * Zone boundary slider.
+ *
+ * HR and Power: 5 zones, 4 dividers, values are % of LTHR or FTP.
+ * Minute ventilation: 4 zones, 3 dividers, values are absolute vol/min.
  */
 @SuppressLint("ClickableViewAccessibility")
 class ZoneSlider(context: Context) : View(context) {
@@ -36,13 +39,21 @@ class ZoneSlider(context: Context) : View(context) {
      * Mode determines the unit suffix for absolute value display.
      */
     enum class Mode {
-        HR,     // Shows "bpm" suffix
-        POWER   // Shows "W" suffix
+        HR,     // 5 zones, % of LTHR, shows "bpm" via the threshold
+        POWER,  // 5 zones, % of FTP
+        VE      // 4 zones, absolute vol/min
     }
 
     var mode: Mode = Mode.HR
         set(value) {
+            val changed = field != value
             field = value
+            if (changed) {
+                when (value) {
+                    Mode.HR, Mode.POWER -> if (absoluteValues) applyPercentScale()
+                    Mode.VE -> applyVeScale()
+                }
+            }
             invalidate()
         }
 
@@ -54,20 +65,30 @@ class ZoneSlider(context: Context) : View(context) {
             invalidate()
         }
 
-    // Zone boundaries as % of threshold (starting values for zones 2-5)
-    // Stored with 1 decimal precision for integer BPM/watt snapping
-    private var zone2StartPercent = 80.0
-    private var zone3StartPercent = 88.0
-    private var zone4StartPercent = 95.0
-    private var zone5StartPercent = 102.0
+    private var dividerCount = 4
+    private var rangeMin = MIN_PERCENT.toDouble()
+    private var rangeMax = MAX_PERCENT.toDouble()
+    private var minGap = MIN_GAP.toDouble()
+    private var absoluteValues = false
 
-    // Colors for each zone (same colors for HR and Power)
-    private val zoneColors = intArrayOf(
+    // Divider positions in the slider's native unit (percent, or vol/min for VE).
+    private val dividers = doubleArrayOf(80.0, 88.0, 95.0, 102.0)
+
+    // Colors for each HR/Power zone (same colors for both).
+    private val percentZoneColors = intArrayOf(
         ContextCompat.getColor(context, R.color.hr_zone_1),
         ContextCompat.getColor(context, R.color.hr_zone_2),
         ContextCompat.getColor(context, R.color.hr_zone_3),
         ContextCompat.getColor(context, R.color.hr_zone_4),
         ContextCompat.getColor(context, R.color.hr_zone_5)
+    )
+
+    // VE zones skip Zone 1 grey: Endurance, VT1, VT2, VO2 Max.
+    private val veZoneColors = intArrayOf(
+        ContextCompat.getColor(context, VentilationZones.getZoneColorResId(VentilationZones.ZONE_ENDURANCE)),
+        ContextCompat.getColor(context, VentilationZones.getZoneColorResId(VentilationZones.ZONE_VT1)),
+        ContextCompat.getColor(context, VentilationZones.getZoneColorResId(VentilationZones.ZONE_VT2)),
+        ContextCompat.getColor(context, VentilationZones.getZoneColorResId(VentilationZones.ZONE_VO2_MAX))
     )
 
     // Paints
@@ -99,59 +120,126 @@ class ZoneSlider(context: Context) : View(context) {
     // Preallocated rect for handle drawing
     private val handleRect = RectF()
 
-    // Cached zone values for onDraw (avoids DoubleArray allocation per frame)
-    private var zoneValues = doubleArrayOf(
-        MIN_PERCENT.toDouble(), 80.0, 88.0, 95.0, 102.0, MAX_PERCENT.toDouble()
-    )
+    // Cached zone edges for onDraw: [rangeMin, dividers..., rangeMax]
+    private val zoneEdgeValues = DoubleArray(6)
 
     // Cached handle values for onDraw/findNearestHandle (avoids DoubleArray allocation per frame)
-    private val handleValues = DoubleArray(4).apply {
-        this[0] = 80.0; this[1] = 88.0; this[2] = 95.0; this[3] = 102.0
-    }
+    private val handleValues = DoubleArray(4)
 
     // Cached per-handle text strings (avoids String.format per frame)
-    private val handlePercentTexts = arrayOf("80%", "88%", "95%", "102%")
-    private val handleAbsoluteTexts = arrayOf("136", "150", "162", "173")
+    private val handleTopTexts = Array(4) { "" }
+    private val handleBottomTexts = Array(4) { "" }
+
+    private lateinit var veSegmentLabels: Array<String>
+    private lateinit var veDividerLabels: Array<String>
 
     // Dragging state
-    private var draggingHandle = -1  // -1 = none, 0-3 = handle index
+    private var draggingHandle = -1  // -1 = none, 0..dividerCount-1 = handle index
 
-    // Listener for value changes (percentages with 1 decimal precision)
+    // Listener for percent-mode value changes (HR and Power).
     var onZoneChangedListener: ((Double, Double, Double, Double) -> Unit)? = null
 
     init {
-        // Set minimum height
+        veSegmentLabels = arrayOf(
+            context.getString(R.string.ve_zone_endurance),
+            context.getString(R.string.ve_zone_vt1),
+            context.getString(R.string.ve_zone_vt2),
+            context.getString(R.string.ve_zone_vo2max)
+        )
+        veDividerLabels = arrayOf(
+            context.getString(R.string.ve_zone_vt1),
+            context.getString(R.string.ve_zone_vt2),
+            context.getString(R.string.ve_divider_vo2max)
+        )
         minimumHeight = (handleHeight + 20 * resources.displayMetrics.density).toInt()
+        updateCachedZoneValues()
     }
 
     /**
      * Set zone boundaries as percentages of threshold (zone start values for zones 2-5).
+     * HR and Power only.
      */
     fun setZonesPercent(z2Start: Double, z3Start: Double, z4Start: Double, z5Start: Double) {
-        zone2StartPercent = z2Start.coerceIn(MIN_PERCENT + MIN_GAP.toDouble(), MAX_PERCENT - 4.0 * MIN_GAP)
-        zone3StartPercent = z3Start.coerceIn(zone2StartPercent + MIN_GAP, MAX_PERCENT - 3.0 * MIN_GAP)
-        zone4StartPercent = z4Start.coerceIn(zone3StartPercent + MIN_GAP, MAX_PERCENT - 2.0 * MIN_GAP)
-        zone5StartPercent = z5Start.coerceIn(zone4StartPercent + MIN_GAP, MAX_PERCENT - MIN_GAP.toDouble())
+        val coerced = ZoneDividerMath.coerceAll(
+            doubleArrayOf(z2Start, z3Start, z4Start, z5Start),
+            MIN_PERCENT.toDouble(),
+            MAX_PERCENT.toDouble(),
+            MIN_GAP.toDouble()
+        )
+        for (i in coerced.indices) dividers[i] = coerced[i]
         updateCachedZoneValues()
         invalidate()
     }
 
     /**
      * Get zone boundaries as percentages (with 1 decimal precision).
+     * HR and Power only.
      */
-    fun getZonesPercent(): DoubleArray = doubleArrayOf(zone2StartPercent, zone3StartPercent, zone4StartPercent, zone5StartPercent)
+    fun getZonesPercent(): DoubleArray = doubleArrayOf(dividers[0], dividers[1], dividers[2], dividers[3])
+
+    /**
+     * Set the three VE thresholds (VT1, VT2, VO2 Max) in vol/min.
+     */
+    fun setVeThresholds(vt1: Double, vt2: Double, vo2Max: Double) {
+        if (!absoluteValues || dividerCount != VentilationZones.DIVIDER_COUNT) {
+            applyVeScale()
+        }
+        val t = VentilationZones.coerceThresholds(vt1, vt2, vo2Max)
+        dividers[0] = t.vt1
+        dividers[1] = t.vt2
+        dividers[2] = t.vo2Max
+        updateCachedZoneValues()
+        invalidate()
+    }
+
+    /** VT1, VT2, VO2 Max in vol/min, already gap-checked. */
+    fun getVeThresholds(): DoubleArray {
+        val t = VentilationZones.coerceThresholds(dividers[0], dividers[1], dividers[2])
+        return doubleArrayOf(t.vt1, t.vt2, t.vo2Max)
+    }
 
     /**
      * Get zone boundaries as absolute values (using current threshold).
+     * HR and Power only.
      */
     fun getZonesAbsolute(): IntArray = intArrayOf(
-        percentToAbsolute(zone2StartPercent),
-        percentToAbsolute(zone3StartPercent),
-        percentToAbsolute(zone4StartPercent),
-        percentToAbsolute(zone5StartPercent)
+        percentToAbsolute(dividers[0]),
+        percentToAbsolute(dividers[1]),
+        percentToAbsolute(dividers[2]),
+        percentToAbsolute(dividers[3])
     )
 
     private fun percentToAbsolute(percent: Double): Int = kotlin.math.round(percent * thresholdValue / 100.0).toInt()
+
+    private fun applyPercentScale() {
+        absoluteValues = false
+        dividerCount = 4
+        rangeMin = MIN_PERCENT.toDouble()
+        rangeMax = MAX_PERCENT.toDouble()
+        minGap = MIN_GAP.toDouble()
+        dividers[0] = 80.0
+        dividers[1] = 88.0
+        dividers[2] = 95.0
+        dividers[3] = 102.0
+        updateCachedZoneValues()
+    }
+
+    private fun applyVeScale() {
+        absoluteValues = true
+        dividerCount = VentilationZones.DIVIDER_COUNT
+        rangeMin = VentilationZones.MIN_VOLUME
+        rangeMax = VentilationZones.MAX_VOLUME
+        minGap = VentilationZones.MIN_GAP
+        val t = VentilationZones.coerceThresholds(
+            VentilationZones.DEFAULT_VT1,
+            VentilationZones.DEFAULT_VT2,
+            VentilationZones.DEFAULT_VO2_MAX
+        )
+        dividers[0] = t.vt1
+        dividers[1] = t.vt2
+        dividers[2] = t.vo2Max
+        updateCachedZoneValues()
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredHeight = (handleHeight + 20 * resources.displayMetrics.density).toInt()
@@ -169,9 +257,10 @@ class ZoneSlider(context: Context) : View(context) {
         barBottom = barTop + barHeight
     }
 
-    private fun percentToX(percent: Double): Float {
-        val ratio = (percent - MIN_PERCENT) / (MAX_PERCENT - MIN_PERCENT)
-        return barLeft + ratio.toFloat() * (barRight - barLeft)
+    private fun valueToX(value: Double): Float {
+        val span = (rangeMax - rangeMin).coerceAtLeast(1.0)
+        val ratio = ((value - rangeMin) / span).toFloat()
+        return barLeft + ratio * (barRight - barLeft)
     }
 
     /**
@@ -191,28 +280,52 @@ class ZoneSlider(context: Context) : View(context) {
         return (precisePercent * 10).toInt() / 10.0
     }
 
+    /** Snap a touch on the VE slider to a whole vol/min value. */
+    private fun xToVolume(x: Float): Double {
+        val width = (barRight - barLeft).coerceAtLeast(1f)
+        val ratio = ((x - barLeft) / width).coerceIn(0f, 1f)
+        val raw = rangeMin + ratio * (rangeMax - rangeMin)
+        return kotlin.math.round(raw).toDouble()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        // Draw zone bars (uses cached zoneValues array)
-        for (i in 0 until 5) {
-            val left = percentToX(zoneValues[i])
-            val right = percentToX(zoneValues[i + 1])
-            barPaint.color = zoneColors[i]
+        val colors = if (absoluteValues) veZoneColors else percentZoneColors
+        val segments = dividerCount + 1
+        for (i in 0 until segments) {
+            val left = valueToX(zoneEdgeValues[i])
+            val right = valueToX(zoneEdgeValues[i + 1])
+            barPaint.color = colors[i]
             canvas.drawRect(left, barTop, right, barBottom, barPaint)
+            if (absoluteValues) {
+                drawSegmentLabel(canvas, left, right, veSegmentLabels[i])
+            }
         }
 
         // Draw bar border
         canvas.drawRect(barLeft, barTop, barRight, barBottom, borderPaint)
 
         // Draw handles (each handle is colored by the zone it starts)
-        for (i in 0 until 4) {
-            drawHandle(canvas, i, zoneColors[i + 1])
+        for (i in 0 until dividerCount) {
+            drawHandle(canvas, i, colors[i + 1])
         }
     }
 
+    /**
+     * Zone name centered in the segment, when the segment is wider than the
+     * handles that overlap its ends.
+     */
+    private fun drawSegmentLabel(canvas: Canvas, left: Float, right: Float, label: String) {
+        val textWidth = textPaint.measureText(label)
+        if (right - left < textWidth + handleWidth) return
+        val centerY = (barTop + barBottom) / 2f
+        val baseline = centerY - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(label, (left + right) / 2f, baseline, textPaint)
+    }
+
     private fun drawHandle(canvas: Canvas, handleIndex: Int, color: Int) {
-        val x = percentToX(handleValues[handleIndex])
+        val x = valueToX(handleValues[handleIndex])
         val handleLeft = x - handleWidth / 2
         val handleRight = x + handleWidth / 2
         val handleTop = barTop - 5 * resources.displayMetrics.density
@@ -226,12 +339,13 @@ class ZoneSlider(context: Context) : View(context) {
         // Draw handle border
         canvas.drawRoundRect(handleRect, handleRadius, handleRadius, borderPaint)
 
-        // Draw value text: "85.3%" on top line, "145" on bottom line (from cache)
+        // Percent mode: "85.3%" over the absolute BPM/watts.
+        // VE mode: "VT1" over the vol/min threshold.
         val lineHeight = textPaint.textSize * 1.2f
         val centerY = handleTop + (handleBottom - handleTop) / 2
 
-        canvas.drawText(handlePercentTexts[handleIndex], x, centerY - lineHeight / 4, textPaint)
-        canvas.drawText(handleAbsoluteTexts[handleIndex], x, centerY + lineHeight * 0.7f, textPaint)
+        canvas.drawText(handleTopTexts[handleIndex], x, centerY - lineHeight / 4, textPaint)
+        canvas.drawText(handleBottomTexts[handleIndex], x, centerY + lineHeight * 0.7f, textPaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -245,8 +359,8 @@ class ZoneSlider(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (draggingHandle >= 0) {
-                    val newPercent = xToPercent(event.x)
-                    updateHandleValue(draggingHandle, newPercent)
+                    val newValue = if (absoluteValues) xToVolume(event.x) else xToPercent(event.x)
+                    updateHandleValue(draggingHandle, newValue)
                     invalidate()
                     return true
                 }
@@ -254,7 +368,9 @@ class ZoneSlider(context: Context) : View(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (draggingHandle >= 0) {
                     draggingHandle = -1
-                    onZoneChangedListener?.invoke(zone2StartPercent, zone3StartPercent, zone4StartPercent, zone5StartPercent)
+                    if (!absoluteValues) {
+                        onZoneChangedListener?.invoke(dividers[0], dividers[1], dividers[2], dividers[3])
+                    }
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true
                 }
@@ -272,8 +388,8 @@ class ZoneSlider(context: Context) : View(context) {
         var nearestIndex = -1
         var nearestDist = Float.MAX_VALUE
 
-        for (i in 0 until 4) {
-            val handleX = percentToX(handleValues[i])
+        for (i in 0 until dividerCount) {
+            val handleX = valueToX(handleValues[i])
             val dist = abs(x - handleX)
             if (dist < handleWidth && dist < nearestDist) {
                 nearestDist = dist
@@ -284,44 +400,28 @@ class ZoneSlider(context: Context) : View(context) {
         return nearestIndex
     }
 
-    private fun updateHandleValue(index: Int, newPercent: Double) {
-        when (index) {
-            0 -> {
-                val minVal = MIN_PERCENT + MIN_GAP.toDouble()
-                val maxVal = zone3StartPercent - MIN_GAP
-                zone2StartPercent = newPercent.coerceIn(minVal, maxVal)
-            }
-            1 -> {
-                val minVal = zone2StartPercent + MIN_GAP
-                val maxVal = zone4StartPercent - MIN_GAP
-                zone3StartPercent = newPercent.coerceIn(minVal, maxVal)
-            }
-            2 -> {
-                val minVal = zone3StartPercent + MIN_GAP
-                val maxVal = zone5StartPercent - MIN_GAP
-                zone4StartPercent = newPercent.coerceIn(minVal, maxVal)
-            }
-            3 -> {
-                val minVal = zone4StartPercent + MIN_GAP
-                val maxVal = MAX_PERCENT - MIN_GAP.toDouble()
-                zone5StartPercent = newPercent.coerceIn(minVal, maxVal)
-            }
-        }
+    private fun updateHandleValue(index: Int, newValue: Double) {
+        if (index !in 0 until dividerCount) return
+        dividers[index] = ZoneDividerMath.clampHandle(
+            index, newValue, dividers, dividerCount, rangeMin, rangeMax, minGap
+        )
         updateCachedZoneValues()
     }
 
     private fun updateCachedZoneValues() {
-        zoneValues[1] = zone2StartPercent
-        zoneValues[2] = zone3StartPercent
-        zoneValues[3] = zone4StartPercent
-        zoneValues[4] = zone5StartPercent
-
-        val percents = doubleArrayOf(zone2StartPercent, zone3StartPercent, zone4StartPercent, zone5StartPercent)
-        for (i in 0 until 4) {
-            handleValues[i] = percents[i]
-            val p = percents[i]
-            handlePercentTexts[i] = if (p == p.toInt().toDouble()) "${p.toInt()}%" else String.format(Locale.US, "%.1f%%", p)
-            handleAbsoluteTexts[i] = percentToAbsolute(p).toString()
+        zoneEdgeValues[0] = rangeMin
+        for (i in 0 until dividerCount) {
+            zoneEdgeValues[i + 1] = dividers[i]
+            handleValues[i] = dividers[i]
+            if (absoluteValues) {
+                handleTopTexts[i] = veDividerLabels[i]
+                handleBottomTexts[i] = dividers[i].toInt().toString()
+            } else {
+                val p = dividers[i]
+                handleTopTexts[i] = if (p == p.toInt().toDouble()) "${p.toInt()}%" else String.format(Locale.US, "%.1f%%", p)
+                handleBottomTexts[i] = percentToAbsolute(p).toString()
+            }
         }
+        zoneEdgeValues[dividerCount + 1] = rangeMax
     }
 }

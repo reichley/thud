@@ -63,6 +63,12 @@
     <string name="settings_ftp_label">FTP</string>
     <string name="settings_hr_zones_title">HR Zones (% LTHR)</string>
     <string name="settings_power_zones_title">Power Zones (% FTP)</string>
+    <string name="settings_ve_zones_title">Minute Ventilation Zones (vol/min)</string>
+    <string name="ve_zone_endurance">Endurance</string>
+    <string name="ve_zone_vt1">VT1</string>
+    <string name="ve_zone_vt2">VT2</string>
+    <string name="ve_zone_vo2max">VO2 Max</string>
+    <string name="ve_divider_vo2max">VO2</string>
 
     <!-- Auto-Adjust Tab -->
     <string name="settings_hr_adjust_header">HR Adjust</string>
