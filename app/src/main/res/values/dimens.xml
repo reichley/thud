@@ -48,6 +48,8 @@
     <item name="chart_height_fraction" format="float" type="dimen">0.35</item>
     <dimen name="chart_left_axis_width">90dp</dimen>
     <dimen name="chart_right_axis_width">70dp</dimen>
+    <!-- Extra right margin when VE shares the axis with HR or power. -->
+    <dimen name="chart_ve_axis_extra_width">64dp</dimen>
     <dimen name="chart_bottom_axis_height">50dp</dimen>
     <dimen name="chart_line_width">2dp</dimen>
     <dimen name="chart_axis_label_size">20sp</dimen>

@@ -29,8 +29,10 @@ import kotlin.math.max
 
 /**
  * Custom chart view for displaying workout metrics over time.
- * Shows speed (cyan), incline (yellow), and heart rate (zone-colored) lines.
+ * Shows speed, incline, heart rate (zone-colored), power, and minute ventilation.
  * Scales auto-expand as data exceeds current ranges.
+ * Minute ventilation uses its own vol/min scale ([ChartVeScale]). The live overlay
+ * turns that line on only while Tymewear is connected; this view does not check sensors.
  *
  * Can be used in two modes:
  * 1. Live mode (ChartManager overlay): Use setPlannedSegments() + setData() for live telemetry
@@ -108,11 +110,14 @@ class WorkoutChart @JvmOverloads constructor(
     private val powerZoneColors = IntArray(6)
     private val powerZoneDimmedColors = IntArray(6)
 
-    // Line visibility flags for toggle buttons
+    // Line visibility flags for toggle buttons.
+    // VE defaults off so the editor preview (no sensor stream) keeps its current axes.
+    // ChartManager turns it on for the live overlay when the saved toggle and Tymewear say so.
     var showSpeedLine = true
     var showInclineLine = true
     var showHrLine = true
     var showPowerLine = true
+    var showVeLine = false
 
     // Current time range in minutes
     private var timeRangeMinutes = INITIAL_TIME_RANGE_MINUTES
@@ -128,6 +133,8 @@ class WorkoutChart @JvmOverloads constructor(
     private var inclineMaxPercent = INCLINE_INITIAL_MAX_PERCENT
     private var hrMaxBpm = calculateInitialHrMax()
     private var powerMaxWatts = POWER_INITIAL_MAX_WATTS
+    private var veMin = ChartVeScale.INITIAL_MIN
+    private var veMax = ChartVeScale.INITIAL_MAX
 
     // Target scale values for animation (where we want to be)
     private var targetSpeedMinKph = SPEED_MIN_KPH
@@ -136,6 +143,8 @@ class WorkoutChart @JvmOverloads constructor(
     private var targetInclineMaxPercent = INCLINE_INITIAL_MAX_PERCENT
     private var targetHrMinBpm = HR_DEFAULT_MIN_BPM
     private var targetHrMaxBpm = calculateInitialHrMax()
+    private var targetVeMin = ChartVeScale.INITIAL_MIN
+    private var targetVeMax = ChartVeScale.INITIAL_MAX
 
     /** Chart vertical scaling mode. */
     enum class ChartZoomMode {
@@ -159,6 +168,7 @@ class WorkoutChart @JvmOverloads constructor(
     // Cached paths for efficient drawing
     private val speedPath = Path()
     private val inclinePath = Path()
+    private val vePath = Path()
     private val diamondPath = Path()
     private var lastProcessedIndex = -1
 
@@ -302,6 +312,7 @@ class WorkoutChart @JvmOverloads constructor(
     // Dimensions from resources
     private val leftAxisWidth: Float
     private val rightAxisWidth: Float
+    private val veAxisExtraWidth: Float
     private val bottomAxisHeight: Float
     private val lineWidth: Float
     private val axisLabelSize: Float
@@ -322,6 +333,7 @@ class WorkoutChart @JvmOverloads constructor(
     private val powerColor: Int
     private val powerTargetRectColor: Int
     private val powerStripeOverlayColor: Int
+    private val veColor: Int
 
     // Paints
     private val backgroundPaint: Paint
@@ -336,6 +348,7 @@ class WorkoutChart @JvmOverloads constructor(
     private val targetInclinePaint: Paint
     private val hrTargetRectPaint: Paint
     private val powerPaint: Paint
+    private val vePaint: Paint
     private val powerTargetRectPaint: Paint
     private val powerStripeOverlayPaint: Paint
     private val markerPaint: Paint
@@ -361,6 +374,7 @@ class WorkoutChart @JvmOverloads constructor(
         // Load dimensions
         leftAxisWidth = resources.getDimensionPixelSize(R.dimen.chart_left_axis_width).toFloat()
         rightAxisWidth = resources.getDimensionPixelSize(R.dimen.chart_right_axis_width).toFloat()
+        veAxisExtraWidth = resources.getDimensionPixelSize(R.dimen.chart_ve_axis_extra_width).toFloat()
         bottomAxisHeight = resources.getDimensionPixelSize(R.dimen.chart_bottom_axis_height).toFloat()
         lineWidth = resources.getDimensionPixelSize(R.dimen.chart_line_width).toFloat()
         axisLabelSize = resources.getDimension(R.dimen.chart_axis_label_size)
@@ -381,6 +395,7 @@ class WorkoutChart @JvmOverloads constructor(
         powerColor = ContextCompat.getColor(context, R.color.chart_power)
         powerTargetRectColor = ContextCompat.getColor(context, R.color.chart_power_target_rect)
         powerStripeOverlayColor = ContextCompat.getColor(context, R.color.chart_power_stripe_overlay)
+        veColor = ContextCompat.getColor(context, R.color.chart_ve)
 
         // Cache zone colors (must be after backgroundColor is set)
         rebuildZoneColorCache()
@@ -469,6 +484,14 @@ class WorkoutChart @JvmOverloads constructor(
             strokeCap = Paint.Cap.ROUND
         }
 
+        vePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = veColor
+            style = Paint.Style.STROKE
+            strokeWidth = lineWidth
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
         // Power target rectangle paint (filled semi-transparent like HR)
         powerTargetRectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = powerTargetRectColor
@@ -552,7 +575,8 @@ class WorkoutChart @JvmOverloads constructor(
             // Check if animated values differ from targets (animation needed)
             val scaleAnimating = speedMinKph != targetSpeedMinKph || speedMaxKph != targetSpeedMaxKph ||
                 inclineMinPercent != targetInclineMinPercent || inclineMaxPercent != targetInclineMaxPercent ||
-                _hrMinBpm != targetHrMinBpm || hrMaxBpm != targetHrMaxBpm
+                _hrMinBpm != targetHrMinBpm || hrMaxBpm != targetHrMaxBpm ||
+                veMin != targetVeMin || veMax != targetVeMax
 
             // Rebuild paths if scale is animating, time range changed, data shrunk, or first data
             // Must rebuild when scale differs because old points have wrong Y coordinates
@@ -576,9 +600,11 @@ class WorkoutChart @JvmOverloads constructor(
         actualStepBoundaries = emptyList()
         speedPath.reset()
         inclinePath.reset()
+        vePath.reset()
         hrSegments.clear()
         powerSegments.clear()
         lastProcessedIndex = -1
+        resetVeScale()
 
         // Only reset scales and time range in free run mode.
         // In workout mode, preserve scales set by setPlannedSegments() so planned
@@ -782,6 +808,8 @@ class WorkoutChart @JvmOverloads constructor(
             recentPowerMaxBpm = zoneMax
         }
 
+        applyVeScale(if (showVeLine) ChartVeScale.samples(recentData) else emptyList())
+
         val dataMin = minOf(zoneMin, workoutHrMin, recentHrMin, recentPowerMinBpm)
         val dataMax = maxOf(zoneMax, workoutHrMax, recentHrMax, recentPowerMaxBpm)
         val margin = (dataMax - dataMin) * 0.05
@@ -874,6 +902,8 @@ class WorkoutChart @JvmOverloads constructor(
             powerMaxBpm = hrDataMax
         }
 
+        applyVeScale(if (showVeLine) ChartVeScale.samples(dataPoints) else emptyList())
+
         val hrMin = minOf(zoneMin, hrDataMin, powerMinBpm)
         val hrMax = maxOf(zoneMax, hrDataMax, powerMaxBpm)
         val margin = (hrMax - hrMin) * 0.05
@@ -937,7 +967,47 @@ class WorkoutChart @JvmOverloads constructor(
             hrMaxBpm = targetHrMaxBpm
         }
 
+        if (kotlin.math.abs(veMin - targetVeMin) > threshold) {
+            veMin += (targetVeMin - veMin) * animationFactor
+            animating = true
+        } else {
+            veMin = targetVeMin
+        }
+        if (kotlin.math.abs(veMax - targetVeMax) > threshold) {
+            veMax += (targetVeMax - veMax) * animationFactor
+            animating = true
+        } else {
+            veMax = targetVeMax
+        }
+
         return animating
+    }
+
+    /**
+     * Fit the VE axis to plottable samples. Hidden VE does not move the axis.
+     * An empty sample list (line on, no breaths yet) uses the resting default.
+     */
+    private fun applyVeScale(values: List<Double>) {
+        if (!showVeLine) return
+        val range = ChartVeScale.rangeFor(values)
+        targetVeMin = range.min
+        targetVeMax = range.max
+    }
+
+    private fun resetVeScale() {
+        veMin = ChartVeScale.INITIAL_MIN
+        veMax = ChartVeScale.INITIAL_MAX
+        targetVeMin = veMin
+        targetVeMax = veMax
+    }
+
+    /** Right margin grows only while VE is drawn beside HR or power labels. */
+    private fun rightMargin(): Float {
+        return if (showVeLine && (showHrLine || showPowerLine)) {
+            rightAxisWidth + veAxisExtraWidth
+        } else {
+            rightAxisWidth
+        }
     }
 
     /**
@@ -1003,9 +1073,11 @@ class WorkoutChart @JvmOverloads constructor(
             dataPoints = emptyList()
             speedPath.reset()
             inclinePath.reset()
+            vePath.reset()
             hrSegments.clear()
             powerSegments.clear()
             lastProcessedIndex = -1
+            resetVeScale()
 
             // Reset step tracking for timeline shrink detection
             currentStepIndex = 0
@@ -1173,6 +1245,7 @@ class WorkoutChart @JvmOverloads constructor(
         hrMinBpm = HR_DEFAULT_MIN_BPM
         hrMaxBpm = calculateInitialHrMax()
         powerMaxWatts = POWER_INITIAL_MAX_WATTS
+        resetVeScale()
 
         // Reset target values to match
         targetSpeedMinKph = speedMinKph
@@ -1319,11 +1392,22 @@ class WorkoutChart @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
 
         chartLeft = leftAxisWidth
-        chartRight = w - rightAxisWidth
+        chartRight = w - rightMargin()
         chartTop = topPadding
         chartBottom = h - bottomAxisHeight
 
         rebuildAllPaths()
+    }
+
+    /** Shrink the plot when VE needs its own label column beside HR or power. */
+    private fun syncRightEdge() {
+        if (width <= 0) return
+        val newRight = width - rightMargin()
+        if (newRight == chartRight) return
+        chartRight = newRight
+        if (dataPoints.isNotEmpty() && chartRight > chartLeft) {
+            rebuildAllPaths()
+        }
     }
 
     private fun checkAndExpandTimeRange(maxElapsedMs: Long): Boolean {
@@ -1343,6 +1427,7 @@ class WorkoutChart @JvmOverloads constructor(
     private fun rebuildAllPaths() {
         speedPath.reset()
         inclinePath.reset()
+        vePath.reset()
         hrSegments.clear()
         powerSegments.clear()
         lastProcessedIndex = -1
@@ -1376,6 +1461,17 @@ class WorkoutChart @JvmOverloads constructor(
                 inclinePath.moveTo(x, inclineY)
             } else {
                 inclinePath.lineTo(x, inclineY)
+            }
+
+            // Minute ventilation. Gaps (no Tymewear sample) break the line instead of dropping to zero.
+            if (ChartVeScale.isPlottable(point)) {
+                val veY = veToY(point.tymeMinuteVolume)
+                val continues = i > 0 && ChartVeScale.isPlottable(dataPoints[i - 1])
+                if (continues) {
+                    vePath.lineTo(x, veY)
+                } else {
+                    vePath.moveTo(x, veY)
+                }
             }
 
             // HR segments - split at zone boundaries for accurate coloring
@@ -1555,6 +1651,14 @@ class WorkoutChart @JvmOverloads constructor(
         return hrToY(normalizedBpm)
     }
 
+    /** Convert minute ventilation (vol/min) to Y using the animated VE scale. */
+    private fun veToY(volumePerMin: Double): Float {
+        val range = veMax - veMin
+        if (range <= 0) return chartBottom
+        val ratio = (volumePerMin - veMin) / range
+        return chartBottom - ratio.toFloat() * (chartBottom - chartTop)
+    }
+
     // ==================== Color Helpers ====================
 
     /**
@@ -1705,6 +1809,8 @@ class WorkoutChart @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
+        syncRightEdge()
+
         // Animate scales towards targets for smooth transitions
         val stillAnimating = animateScales()
 
@@ -1755,7 +1861,7 @@ class WorkoutChart @JvmOverloads constructor(
             canvas.save()
             canvas.clipRect(chartLeft, chartTop, chartRight, chartBottom)
 
-            // Draw Power, then Incline, then Speed, then HR (HR on top)
+            // Draw Power, then Incline, then Speed, then VE, then HR (HR on top)
             if (showPowerLine) {
                 for (segment in powerSegments) {
                     powerPaint.color = segment.dimmedColor
@@ -1767,6 +1873,9 @@ class WorkoutChart @JvmOverloads constructor(
             }
             if (showSpeedLine) {
                 canvas.drawPath(speedPath, speedPaint)
+            }
+            if (showVeLine) {
+                canvas.drawPath(vePath, vePaint)
             }
             if (showHrLine) {
                 for (segment in hrSegments) {
@@ -1956,8 +2065,10 @@ class WorkoutChart @JvmOverloads constructor(
     private fun drawRightAxis(canvas: Canvas) {
         axisLabelPaint.textAlign = Paint.Align.LEFT
         val tickLength = 10f * resources.displayMetrics.density
-        val labelX = width - rightAxisWidth + tickLength + 4f
-        val titleX = width - 16f
+        val hrOrPower = showHrLine || showPowerLine
+        val veBesideHr = showVeLine && hrOrPower
+        val labelX = chartRight + tickLength + 4f
+        val titleX = if (veBesideHr) chartRight + rightAxisWidth - 16f else width - 16f
 
         // Labels are drawn at zone start values (where each zone begins)
         // Zone boundaries use "start" semantics: zone N starts at zoneNStart
@@ -2033,6 +2144,35 @@ class WorkoutChart @JvmOverloads constructor(
             canvas.withRotation(90f, titleX, height / 2f) {
                 drawText(resources.getString(R.string.chart_axis_power), titleX, height / 2f, axisTitlePaint)
             }
+        }
+
+        if (showVeLine && !hrOrPower) {
+            drawVeAxis(canvas, chartRight, labelX, width - 16f, tickLength)
+        } else if (veBesideHr) {
+            val veColumnLeft = chartRight + rightAxisWidth
+            drawVeAxis(canvas, veColumnLeft, veColumnLeft + tickLength + 4f, width - 16f, tickLength)
+        }
+    }
+
+    /**
+     * VE ticks in vol/min. [axisEdge] is the line the ticks grow to the right from.
+     */
+    private fun drawVeAxis(canvas: Canvas, axisEdge: Float, labelX: Float, titleX: Float, tickLength: Float) {
+        axisLabelPaint.color = veColor
+        axisLabelPaint.textAlign = Paint.Align.LEFT
+        val step = ChartVeScale.tickStep(veMin, veMax)
+        var tick = (ceil(veMin / step) * step).toInt()
+        val maxTick = floor(veMax).toInt()
+        while (tick <= maxTick) {
+            val y = veToY(tick.toDouble())
+            canvas.drawText(tick.toString(), labelX, y + axisLabelSize / 3, axisLabelPaint)
+            canvas.drawLine(axisEdge, y, axisEdge + tickLength, y, axisLabelPaint)
+            tick += step
+        }
+
+        axisTitlePaint.color = veColor
+        canvas.withRotation(90f, titleX, height / 2f) {
+            drawText(resources.getString(R.string.unit_vol_per_min), titleX, height / 2f, axisTitlePaint)
         }
     }
 
@@ -2559,8 +2699,10 @@ class WorkoutChart @JvmOverloads constructor(
 
     /**
      * Draw diamond/rhombus markers on axes showing current live values.
-     * Markers are drawn regardless of whether the corresponding line is visible.
-     * Drawing order: incline, speed, power, hr (HR on top).
+     * Speed, incline, and HR markers stay visible when their lines are toggled off.
+     * Power and minute ventilation markers follow their lines, so a disconnected
+     * Stryd or Tymewear sensor does not leave a live marker on the streaming chart.
+     * Drawing order: incline, speed, power, VE, hr (HR on top).
      */
     private fun drawCurrentValueMarkers(canvas: Canvas) {
         val lastPoint = dataPoints.lastOrNull() ?: return
@@ -2588,7 +2730,7 @@ class WorkoutChart @JvmOverloads constructor(
         }
 
         // 3. Power marker (right axis) - use zone color, dimmed like power line
-        if (lastPoint.powerWatts > 0) {
+        if (showPowerLine && lastPoint.powerWatts > 0) {
             val y = powerToNormalizedY(lastPoint.powerWatts)
             if (y >= chartTop && y <= chartBottom) {
                 val powerZone = PowerZones.getZone(
@@ -2596,6 +2738,14 @@ class WorkoutChart @JvmOverloads constructor(
                     powerZone2Start, powerZone3Start, powerZone4Start, powerZone5Start
                 )
                 markerPaint.color = powerZoneDimmedColors[powerZone]
+                drawDiamond(canvas, chartRight, y, markerWidth, markerHeight)
+            }
+        }
+
+        if (showVeLine && ChartVeScale.isPlottable(lastPoint)) {
+            val y = veToY(lastPoint.tymeMinuteVolume)
+            if (y >= chartTop && y <= chartBottom) {
+                markerPaint.color = veColor
                 drawDiamond(canvas, chartRight, y, markerWidth, markerHeight)
             }
         }

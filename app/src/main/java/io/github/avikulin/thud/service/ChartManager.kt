@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.data.model.WorkoutDataPoint
+import io.github.avikulin.thud.ui.components.LiveChartSeriesVisibility
 import io.github.avikulin.thud.ui.components.WorkoutChart
 
 /**
@@ -35,6 +36,7 @@ class ChartManager(
         private const val PREF_SHOW_INCLINE = "chart_show_incline"
         private const val PREF_SHOW_HR = "chart_show_hr"
         private const val PREF_SHOW_POWER = "chart_show_power"
+        private const val PREF_SHOW_VE = "chart_show_ve"
         private const val PREF_CHART_ZOOM_MODE = "chart_zoom_mode"
     }
 
@@ -46,6 +48,7 @@ class ChartManager(
     private var toggleInclineBtn: TextView? = null
     private var toggleHrBtn: TextView? = null
     private var togglePowerBtn: TextView? = null
+    private var toggleVeBtn: TextView? = null
     private var toggleFullScaleBtn: TextView? = null
     private val chartUpdateHandler = Handler(Looper.getMainLooper())
     private var chartTimerActive = false
@@ -66,7 +69,11 @@ class ChartManager(
     private var showIncline = true
     private var showHr = true
     private var showPower = true
+    private var showVe = true
     private var zoomMode = WorkoutChart.ChartZoomMode.TIMEFRAME
+    // Sensor flags last pushed onto the live chart. Null until the first apply.
+    private var appliedStrydConnected: Boolean? = null
+    private var appliedTymeConnected: Boolean? = null
 
     // For detecting phase transitions (MAIN→COOLDOWN auto-switches zoom from MAIN_PHASE)
     private var lastStepIndex = -1
@@ -153,67 +160,78 @@ class ChartManager(
             layoutParams = LinearLayout.LayoutParams(toggleWidth, chartHeight)
         }
 
-        // Create 5 toggle buttons with symbols
-        // Account for margins (2dp each side × 5 buttons = 20dp total)
-        val buttonMargin = context.resources.getDimensionPixelSize(R.dimen.chart_toggle_button_margin)
-        val marginPerButton = buttonMargin * 2  // top + bottom
-        val availableHeight = chartHeight - (marginPerButton * 5)
-        val buttonHeight = availableHeight / 5
-
+        // Six toggles share the column. Power and VE are hidden (GONE) until their
+        // sensor is attached, and the remaining buttons take the free space.
         val baseTextSizePx = context.resources.getDimension(R.dimen.chart_toggle_button_text_size)
         val iconSize = (baseTextSizePx * 1.28f).toInt()
-        toggleButtonHeight = buttonHeight
 
         // Speed: runner drawable (tinted to speed color)
-        toggleSpeedBtn = createToggleButton(context, "", R.color.chart_speed, R.color.chart_speed_dim, buttonHeight, showSpeed) {
+        toggleSpeedBtn = createToggleButton(context, "", R.color.chart_speed, R.color.chart_speed_dim, showSpeed) {
             showSpeed = !showSpeed
             saveVisibilityPreferences()
             applyVisibilityToChart()
             updateToggleButtonState(toggleSpeedBtn!!, showSpeed, R.color.chart_speed, R.color.chart_speed_dim)
         }
-        setToggleDrawableIcon(toggleSpeedBtn!!, R.drawable.ic_runner, iconSize, buttonHeight, showSpeed, R.color.chart_speed)
+        setToggleDrawableIcon(toggleSpeedBtn!!, R.drawable.ic_runner, iconSize, showSpeed, R.color.chart_speed)
         toggleContainer.addView(toggleSpeedBtn)
 
         // Incline: mountains drawable (tinted to incline color)
-        toggleInclineBtn = createToggleButton(context, "", R.color.chart_incline, R.color.chart_incline_dim, buttonHeight, showIncline) {
+        toggleInclineBtn = createToggleButton(context, "", R.color.chart_incline, R.color.chart_incline_dim, showIncline) {
             showIncline = !showIncline
             saveVisibilityPreferences()
             applyVisibilityToChart()
             updateToggleButtonState(toggleInclineBtn!!, showIncline, R.color.chart_incline, R.color.chart_incline_dim)
         }
-        setToggleDrawableIcon(toggleInclineBtn!!, R.drawable.ic_mountains, iconSize, buttonHeight, showIncline, R.color.chart_incline)
+        setToggleDrawableIcon(toggleInclineBtn!!, R.drawable.ic_mountains, iconSize, showIncline, R.color.chart_incline)
         toggleContainer.addView(toggleInclineBtn)
 
         // HR: heart pulse drawable (tinted to HR color)
-        toggleHrBtn = createToggleButton(context, "", R.color.chart_hr, R.color.chart_hr_dim, buttonHeight, showHr) {
+        toggleHrBtn = createToggleButton(context, "", R.color.chart_hr, R.color.chart_hr_dim, showHr) {
             showHr = !showHr
             saveVisibilityPreferences()
             applyVisibilityToChart()
             updateToggleButtonState(toggleHrBtn!!, showHr, R.color.chart_hr, R.color.chart_hr_dim)
         }
-        setToggleDrawableIcon(toggleHrBtn!!, R.drawable.ic_heart_pulse, iconSize, buttonHeight, showHr, R.color.chart_hr)
+        setToggleDrawableIcon(toggleHrBtn!!, R.drawable.ic_heart_pulse, iconSize, showHr, R.color.chart_hr)
         toggleContainer.addView(toggleHrBtn)
 
-        // Power: lightning bolt drawable (tinted to power color)
-        togglePowerBtn = createToggleButton(context, "", R.color.chart_power, R.color.chart_power_dim, buttonHeight, showPower) {
+        // Power: lightning bolt drawable (tinted to power color). Hidden until Stryd is connected.
+        togglePowerBtn = createToggleButton(context, "", R.color.chart_power, R.color.chart_power_dim, showPower) {
             showPower = !showPower
             saveVisibilityPreferences()
             applyVisibilityToChart()
             updateToggleButtonState(togglePowerBtn!!, showPower, R.color.chart_power, R.color.chart_power_dim)
         }
-        setToggleDrawableIcon(togglePowerBtn!!, R.drawable.ic_lightning, iconSize, buttonHeight, showPower, R.color.chart_power)
+        setToggleDrawableIcon(togglePowerBtn!!, R.drawable.ic_lightning, iconSize, showPower, R.color.chart_power)
         toggleContainer.addView(togglePowerBtn)
+
+        // Minute ventilation: text label in the VE color. Hidden until Tymewear is connected.
+        toggleVeBtn = createToggleButton(
+            context,
+            context.getString(R.string.metric_minute_vent),
+            R.color.chart_ve,
+            R.color.chart_ve_dim,
+            showVe
+        ) {
+            showVe = !showVe
+            saveVisibilityPreferences()
+            applyVisibilityToChart()
+            updateToggleButtonState(toggleVeBtn!!, showVe, R.color.chart_ve, R.color.chart_ve_dim)
+        }
+        toggleVeBtn?.typeface = Typeface.DEFAULT_BOLD
+        toggleContainer.addView(toggleVeBtn)
 
         // Zoom mode: cycles TIMEFRAME(stopwatch) → MAIN_PHASE(bar chart) → FULL(⇕), always chart_fit_dim background
         zoomTimeframeDrawable = ContextCompat.getDrawable(context, R.drawable.ic_stopwatch)
         zoomMainPhaseDrawable = ContextCompat.getDrawable(context, R.drawable.ic_chart_bar)
         zoomFullDrawable = ContextCompat.getDrawable(context, R.drawable.ic_zoom_vertical)
         zoomIconSize = iconSize
-        toggleFullScaleBtn = createToggleButton(context, "", R.color.chart_fit, R.color.chart_fit_dim, buttonHeight, true) {
+        toggleFullScaleBtn = createToggleButton(context, "", R.color.chart_fit, R.color.chart_fit_dim, true) {
             zoomMode = chartView?.cycleZoomMode() ?: zoomMode
             saveVisibilityPreferences()
             updateZoomButtonAppearance()
         }
+        watchIconCentering(toggleFullScaleBtn!!, zoomIconSize)
         updateZoomButtonAppearance()
         toggleContainer.addView(toggleFullScaleBtn)
 
@@ -256,7 +274,6 @@ class ChartManager(
         symbol: String,
         colorResId: Int,
         dimColorResId: Int,
-        height: Int,
         initialState: Boolean,
         onClick: () -> Unit
     ): TextView {
@@ -269,7 +286,8 @@ class ChartManager(
             gravity = Gravity.CENTER
             val params = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                height
+                0,
+                1f
             )
             params.setMargins(margin, margin, margin, margin)
             layoutParams = params
@@ -312,7 +330,6 @@ class ChartManager(
         button: TextView,
         drawableResId: Int,
         iconSize: Int,
-        buttonHeight: Int,
         isActive: Boolean,
         colorResId: Int
     ) {
@@ -328,9 +345,22 @@ class ChartManager(
         button.text = ""
         button.setCompoundDrawables(null, drawable, null, null)
         button.compoundDrawablePadding = 0
-        // Center vertically: pad top so drawable sits in the middle
-        val topPad = (buttonHeight - iconSize) / 2
-        button.setPadding(0, topPad, 0, 0)
+        watchIconCentering(button, iconSize)
+    }
+
+    /**
+     * Top compound drawables don't follow gravity, so pad them to the button's current height.
+     * Height changes when Power or VE toggles collapse out of the column.
+     */
+    private fun watchIconCentering(button: TextView, iconSize: Int) {
+        button.addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val height = bottom - top
+            if (height <= 0 || height == oldBottom - oldTop) return@addOnLayoutChangeListener
+            val topPad = (height - iconSize) / 2
+            if (v.paddingTop != topPad) {
+                v.setPadding(0, topPad.coerceAtLeast(0), 0, 0)
+            }
+        }
     }
 
     /**
@@ -348,15 +378,34 @@ class ChartManager(
      * Apply visibility states to chart.
      */
     private fun applyVisibilityToChart() {
+        val series = LiveChartSeriesVisibility.resolve(
+            LiveChartSeriesVisibility.Toggles(
+                showSpeed = showSpeed,
+                showIncline = showIncline,
+                showHr = showHr,
+                showPower = showPower,
+                showMinuteVentilation = showVe
+            ),
+            LiveChartSeriesVisibility.Sensors(
+                strydConnected = state.strydConnected,
+                tymewearConnected = state.tymeConnected
+            )
+        )
+        appliedStrydConnected = state.strydConnected
+        appliedTymeConnected = state.tymeConnected
         chartView?.apply {
-            showSpeedLine = showSpeed
-            showInclineLine = showIncline
-            showHrLine = showHr
-            showPowerLine = showPower
+            showSpeedLine = series.showSpeed
+            showInclineLine = series.showIncline
+            showHrLine = series.showHr
+            showPowerLine = series.showPower
+            showVeLine = series.showMinuteVentilation
             setZoomMode(zoomMode)
             setZoomTimeframeMinutes(state.chartZoomTimeframeMinutes)
             invalidate()
         }
+        // Hide the on-chart toggles while the sensor is gone. The saved booleans stay put.
+        togglePowerBtn?.visibility = if (series.showPowerToggle) View.VISIBLE else View.GONE
+        toggleVeBtn?.visibility = if (series.showMinuteVentilationToggle) View.VISIBLE else View.GONE
     }
 
     /**
@@ -367,6 +416,7 @@ class ChartManager(
         showIncline = prefs.getBoolean(PREF_SHOW_INCLINE, true)
         showHr = prefs.getBoolean(PREF_SHOW_HR, true)
         showPower = prefs.getBoolean(PREF_SHOW_POWER, true)
+        showVe = prefs.getBoolean(PREF_SHOW_VE, true)
         val zoomModeOrdinal = prefs.getInt(PREF_CHART_ZOOM_MODE, WorkoutChart.ChartZoomMode.TIMEFRAME.ordinal)
         zoomMode = WorkoutChart.ChartZoomMode.entries.getOrElse(zoomModeOrdinal) { WorkoutChart.ChartZoomMode.TIMEFRAME }
     }
@@ -380,6 +430,7 @@ class ChartManager(
             .putBoolean(PREF_SHOW_INCLINE, showIncline)
             .putBoolean(PREF_SHOW_HR, showHr)
             .putBoolean(PREF_SHOW_POWER, showPower)
+            .putBoolean(PREF_SHOW_VE, showVe)
             .putInt(PREF_CHART_ZOOM_MODE, zoomMode.ordinal)
             .apply()
     }
@@ -398,7 +449,8 @@ class ChartManager(
         DrawableCompat.setTint(drawable, btn.currentTextColor)
         btn.setCompoundDrawables(null, drawable, null, null)
         btn.compoundDrawablePadding = 0
-        val topPad = (toggleButtonHeight - zoomIconSize) / 2
+        val buttonHeight = if (btn.height > 0) btn.height else toggleButtonHeight
+        val topPad = ((buttonHeight - zoomIconSize) / 2).coerceAtLeast(0)
         btn.setPadding(0, topPad, 0, 0)
     }
 
@@ -470,6 +522,9 @@ class ChartManager(
      * which has access to proper step index from the workout engine.
      */
     fun updateChart() {
+        if (state.strydConnected != appliedStrydConnected || state.tymeConnected != appliedTymeConnected) {
+            applyVisibilityToChart()
+        }
         chartView?.setData(workoutRecorder.getWorkoutData())
     }
 
@@ -627,6 +682,7 @@ class ChartManager(
         toggleInclineBtn = null
         toggleHrBtn = null
         togglePowerBtn = null
+        toggleVeBtn = null
         toggleFullScaleBtn = null
         state.isChartVisible.set(false)
     }
