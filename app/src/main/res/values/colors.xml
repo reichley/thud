@@ -78,6 +78,11 @@
     <color name="chart_power">#44FF44</color>
     <color name="chart_power_dim">#228022</color>
 
+    <!-- Minute ventilation: light cyan. Distinct from speed #FFCA28, incline #AD7EFF,
+         HR #FF4444, HR zone 2 #4488FF, zone 1 #9999B8, power #44FF44, and axis #AAAAC8. -->
+    <color name="chart_ve">#7EEBFF</color>
+    <color name="chart_ve_dim">#3A7580</color>
+
     <!-- Fit/Scale: bright for toggle symbol, dim for toggle background (fit all data mode) -->
     <color name="chart_fit">#AAAAC8</color>
     <color name="chart_fit_dim">#555575</color>
