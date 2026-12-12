@@ -63,8 +63,8 @@ class FitFileExporter(private val context: Context?) {
 
     /**
      * Holds tHUD developer fields on the "tHUD-SpeedCalibration" developer data ID.
-     * Raw (0) and calibrated (1) treadmill speed are always defined. Stryd speed (2/3/4)
-     * is defined on the same ID when the run has Stryd speed.
+     * Speeds are FLOAT32 m/s with no scale. Raw (0) and calibrated (1) are always defined.
+     * Stryd speed (2/3/4) is defined on the same ID when the run has Stryd speed.
      */
     private data class TreadmillSpeedDevFields(
         val devDataIdMesg: DeveloperDataIdMesg,
@@ -145,14 +145,13 @@ class FitFileExporter(private val context: Context?) {
         private const val STRYD_FIELD_LAP_POWER: Short = 10     // Lap-level avg power
         private const val STRYD_FIELD_CP: Short = 99            // Session-level Critical Power
 
-        // tHUD-SpeedCalibration developer fields. All five store UINT16 m/s × 1000
-        // with scale 1000. Stryd speed uses 2–4 so it does not collide with 0 and 1.
+        // tHUD-SpeedCalibration developer fields. FLOAT32 meters per second, no scale.
+        // Stryd speed uses 2–4 so it does not collide with raw (0) and calibrated (1).
         private const val THUD_FIELD_RAW_TREADMILL_SPEED: Short = 0
         private const val THUD_FIELD_CALIBRATED_SPEED: Short = 1
         private const val THUD_FIELD_STRYD_SPEED: Short = 2
         private const val THUD_FIELD_LAP_STRYD_SPEED: Short = 3
         private const val THUD_FIELD_SESSION_STRYD_SPEED: Short = 4
-        private const val SPEED_DEV_FIELD_SCALE = 1000f
 
         // Tymewear developer data. Raw bytes of d3a41749-4ab1-42b4-a4a2-fa3508bc8c82.
         // Do not derive these from UUID.mostSignificantBits — that swaps endianness.
@@ -1128,24 +1127,24 @@ class FitFileExporter(private val context: Context?) {
         devDataId.setApplicationVersion(1L)
         encoder.write(devDataId)
 
-        val rawSpeedDesc = writeScaledSpeedDescription(
+        val rawSpeedDesc = writeSpeedDescription(
             encoder, devDataIndex, THUD_FIELD_RAW_TREADMILL_SPEED, "Raw Treadmill Speed", MesgNum.RECORD
         )
-        val calibratedSpeedDesc = writeScaledSpeedDescription(
+        val calibratedSpeedDesc = writeSpeedDescription(
             encoder, devDataIndex, THUD_FIELD_CALIBRATED_SPEED, "Calibrated Treadmill Speed", MesgNum.RECORD
         )
         val recordStrydSpeedDesc = if (includeStrydSpeed) {
-            writeScaledSpeedDescription(
+            writeSpeedDescription(
                 encoder, devDataIndex, THUD_FIELD_STRYD_SPEED, "Stryd Speed", MesgNum.RECORD
             )
         } else null
         val lapStrydSpeedDesc = if (includeStrydSpeed) {
-            writeScaledSpeedDescription(
+            writeSpeedDescription(
                 encoder, devDataIndex, THUD_FIELD_LAP_STRYD_SPEED, "Avg Stryd Speed", MesgNum.LAP
             )
         } else null
         val sessionStrydSpeedDesc = if (includeStrydSpeed) {
-            writeScaledSpeedDescription(
+            writeSpeedDescription(
                 encoder, devDataIndex, THUD_FIELD_SESSION_STRYD_SPEED, "Avg Stryd Speed", MesgNum.SESSION
             )
         } else null
@@ -1166,8 +1165,8 @@ class FitFileExporter(private val context: Context?) {
         )
     }
 
-    /** UINT16 m/s × 1000 speed field with scale 1000, on the tHUD speed developer data ID. */
-    private fun writeScaledSpeedDescription(
+    /** FLOAT32 m/s speed field with no scale, on the tHUD speed developer data ID. */
+    private fun writeSpeedDescription(
         encoder: FileEncoder,
         devDataIndex: Short,
         fieldNumber: Short,
@@ -1178,11 +1177,10 @@ class FitFileExporter(private val context: Context?) {
             encoder,
             devDataIndex,
             fieldNumber,
-            FitBaseType.UINT16,
+            FitBaseType.FLOAT32,
             name,
             "m/s",
-            nativeMesgNum,
-            scale = SPEED_DEV_FIELD_SCALE
+            nativeMesgNum
         )
     }
 
@@ -1237,8 +1235,7 @@ class FitFileExporter(private val context: Context?) {
         baseType: Short,
         name: String,
         units: String?,
-        nativeMesgNum: Int,
-        scale: Float? = null
+        nativeMesgNum: Int
     ): FieldDescriptionMesg {
         val desc = FieldDescriptionMesg()
         desc.setDeveloperDataIndex(devDataIndex)
@@ -1247,17 +1244,12 @@ class FitFileExporter(private val context: Context?) {
         desc.setFieldName(0, name)
         if (units != null) desc.setUnits(0, units)
         desc.setNativeMesgNum(nativeMesgNum)
-        // setScale(Short) is uint8 and rejects 1000. FloatScaleField writes float32 scale.
-        if (scale != null) desc.setField(FloatScaleField(scale))
         encoder.write(desc)
         return desc
     }
 
-    /**
-     * Attach a UINT16 m/s×1000 speed developer field.
-     * [DeveloperField.setValue] multiplies by the description scale, so the argument is m/s.
-     */
-    private fun addScaledSpeed(
+    /** Attach a FLOAT32 speed developer field. The value is meters per second, with no scale. */
+    private fun addSpeedMetersPerSecond(
         message: Mesg,
         description: FieldDescriptionMesg,
         developerDataId: DeveloperDataIdMesg,
@@ -1398,7 +1390,7 @@ class FitFileExporter(private val context: Context?) {
         val treadmill = treadmillDevFields
         val recordStrydDesc = treadmill?.recordStrydSpeedFieldDesc
         if (treadmill != null && recordStrydDesc != null && dataPoint.strydSpeedKph > 0) {
-            addScaledSpeed(record, recordStrydDesc, treadmill.devDataIdMesg, dataPoint.strydSpeedKph)
+            addSpeedMetersPerSecond(record, recordStrydDesc, treadmill.devDataIdMesg, dataPoint.strydSpeedKph)
         }
 
         // HR sensor developer fields: BPM + DFA alpha1 per sensor
@@ -1424,7 +1416,7 @@ class FitFileExporter(private val context: Context?) {
 
         // tHUD treadmill speed developer fields (raw + calibrated), same developer data ID as Stryd speed
         if (treadmill != null && dataPoint.rawTreadmillSpeedKph > 0) {
-            addScaledSpeed(
+            addSpeedMetersPerSecond(
                 record, treadmill.rawSpeedFieldDesc, treadmill.devDataIdMesg, dataPoint.rawTreadmillSpeedKph
             )
 
@@ -1441,7 +1433,7 @@ class FitFileExporter(private val context: Context?) {
             } else {
                 dataPoint.rawTreadmillSpeedKph * treadmill.calibrationA + treadmill.calibrationB
             }
-            addScaledSpeed(record, treadmill.calibratedSpeedFieldDesc, treadmill.devDataIdMesg, calibratedKph)
+            addSpeedMetersPerSecond(record, treadmill.calibratedSpeedFieldDesc, treadmill.devDataIdMesg, calibratedKph)
         }
 
         // Tymewear breath summary (unscaled). Omitted on samples with no strap data.
@@ -1594,7 +1586,7 @@ class FitFileExporter(private val context: Context?) {
         // Lap avg Stryd speed on the tHUD-SpeedCalibration developer data ID
         val lapSpeedDesc = treadmillDevFields?.lapStrydSpeedFieldDesc
         if (treadmillDevFields != null && lapSpeedDesc != null && avgStrydSpeedKph > 0) {
-            addScaledSpeed(lap, lapSpeedDesc, treadmillDevFields.devDataIdMesg, avgStrydSpeedKph)
+            addSpeedMetersPerSecond(lap, lapSpeedDesc, treadmillDevFields.devDataIdMesg, avgStrydSpeedKph)
         }
 
         if (tymeDevFields != null && avgTymeMinuteVolume > 0.0) {
@@ -1698,7 +1690,7 @@ class FitFileExporter(private val context: Context?) {
         // Session avg Stryd speed on the tHUD-SpeedCalibration developer data ID
         val sessionSpeedDesc = treadmillDevFields?.sessionStrydSpeedFieldDesc
         if (treadmillDevFields != null && sessionSpeedDesc != null && avgStrydSpeedKph > 0) {
-            addScaledSpeed(session, sessionSpeedDesc, treadmillDevFields.devDataIdMesg, avgStrydSpeedKph)
+            addSpeedMetersPerSecond(session, sessionSpeedDesc, treadmillDevFields.devDataIdMesg, avgStrydSpeedKph)
         }
 
         if (tymeDevFields != null) {
