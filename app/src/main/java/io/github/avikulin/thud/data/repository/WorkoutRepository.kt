@@ -132,6 +132,37 @@ class WorkoutRepository(
     }
 
     /**
+     * Insert a Garmin-imported workout, or update the existing row with the same
+     * [Workout.garminWorkoutId] so re-sync does not create duplicates.
+     * Returns the local workout ID.
+     */
+    suspend fun importOrUpdateGarminWorkout(workout: Workout, steps: List<WorkoutStep>): Long {
+        val garminId = workout.garminWorkoutId
+        val existing = if (garminId != null) workoutDao.getWorkoutByGarminId(garminId) else null
+        val toSave = if (existing != null) {
+            workout.copy(
+                id = existing.id,
+                createdAt = existing.createdAt,
+                lastExecutedAt = existing.lastExecutedAt,
+                systemWorkoutType = existing.systemWorkoutType,
+                useDefaultWarmup = existing.useDefaultWarmup,
+                useDefaultCooldown = existing.useDefaultCooldown,
+                adjustmentScope = existing.adjustmentScope
+            )
+        } else {
+            workout.copy(id = 0)
+        }
+        return if (existing != null) {
+            saveWorkout(toSave, steps)
+            existing.id
+        } else {
+            val newId = workoutDao.insertWorkout(toSave.copy(id = 0))
+            saveWorkout(toSave.copy(id = newId), steps)
+            newId
+        }
+    }
+
+    /**
      * Duplicate a workout with a new name.
      * Returns the ID of the new workout.
      */
@@ -144,7 +175,9 @@ class WorkoutRepository(
             createdAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis(),
             systemWorkoutType = null,  // Copies are always regular workouts
-            lastExecutedAt = null
+            lastExecutedAt = null,
+            garminWorkoutId = null,
+            garminScheduledDate = null
         )
 
         val newWorkoutId = workoutDao.insertWorkout(newWorkout)

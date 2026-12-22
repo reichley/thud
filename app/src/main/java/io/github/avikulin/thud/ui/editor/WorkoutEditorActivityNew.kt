@@ -28,7 +28,10 @@ import io.github.avikulin.thud.HUDService
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.domain.model.AdjustmentScope
 import io.github.avikulin.thud.domain.model.StepType
+import io.github.avikulin.thud.service.ProfileManager
 import io.github.avikulin.thud.service.SettingsManager
+import io.github.avikulin.thud.service.garmin.GarminConnectUploader
+import io.github.avikulin.thud.service.garmin.GarminWorkoutClient
 import io.github.avikulin.thud.ui.components.WorkoutChart
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.UnitSystem
@@ -53,6 +56,7 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
     private lateinit var etSearch: EditText
     private lateinit var rvWorkoutList: RecyclerView
     private lateinit var btnAddWorkout: Button
+    private lateinit var btnGarminImport: Button
 
     // Right pane views
     private lateinit var btnRun: Button
@@ -96,6 +100,7 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_workout_editor_new)
 
+        ensureProfilePrefs()
         loadSettings()
         initViews()
         setupAdapters()
@@ -147,6 +152,7 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
         etSearch = findViewById(R.id.etSearch)
         rvWorkoutList = findViewById(R.id.rvWorkoutList)
         btnAddWorkout = findViewById(R.id.btnAddWorkout)
+        btnGarminImport = findViewById(R.id.btnGarminImport)
 
         // Right pane
         btnRun = findViewById(R.id.btnRun)
@@ -253,6 +259,10 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
         // Add workout
         btnAddWorkout.setOnClickListener {
             viewModel.createNewWorkout()
+        }
+
+        btnGarminImport.setOnClickListener {
+            showGarminImportDialog()
         }
 
         // Run button
@@ -404,6 +414,33 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
             durationSeconds = summary.estimatedDurationSeconds,
             tss = summary.estimatedTss
         )
+    }
+
+    private fun ensureProfilePrefs() {
+        ProfileManager.ensureRegistryExists(applicationContext)
+        val activeProfile = ProfileManager.getActiveProfile(applicationContext)
+        SettingsManager.updatePrefsName(ProfileManager.prefsName(activeProfile.id))
+        GarminConnectUploader.updatePrefsName(ProfileManager.garminPrefsName(activeProfile.id))
+    }
+
+    private fun showGarminImportDialog() {
+        val client = GarminWorkoutClient(GarminConnectUploader(applicationContext))
+        GarminImportDialog(
+            activity = this,
+            client = client,
+            convertProfile = { viewModel.garminConvertProfile() },
+            onImported = { converted ->
+                val id = viewModel.importGarminWorkout(converted)
+                if (id > 0L) {
+                    Toast.makeText(
+                        this,
+                        getString(R.string.garmin_import_success, converted.workout.name),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                id
+            }
+        ).show()
     }
 
     private fun showStepTypeSelector(onTypeSelected: (StepType) -> Unit) {

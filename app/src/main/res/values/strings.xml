@@ -341,6 +341,22 @@
     <string name="garmin_upload_failed">Garmin Connect upload failed</string>
     <string name="garmin_upload_skipped">Garmin upload skipped</string>
 
+    <!-- Garmin Connect workout import -->
+    <string name="garmin_import_button">Garmin</string>
+    <string name="garmin_import_title">Garmin Connect Workouts</string>
+    <string name="garmin_import_refresh">Refresh</string>
+    <string name="garmin_import_scheduled">Upcoming Scheduled</string>
+    <string name="garmin_import_library">Garmin Workout Library</string>
+    <string name="garmin_import_loading">Loading Garmin workouts…</string>
+    <string name="garmin_import_empty_scheduled">No upcoming running workouts on your Garmin calendar.</string>
+    <string name="garmin_import_empty_library">No running workouts in your Garmin library.</string>
+    <string name="garmin_import_not_signed_in">Sign in to Garmin Connect in Settings to import planned workouts.</string>
+    <string name="garmin_import_failed">Could not load Garmin workouts. Check your connection and try again.</string>
+    <string name="garmin_import_detail_failed">Could not import that Garmin workout.</string>
+    <string name="garmin_import_not_running">That Garmin workout is not a running workout.</string>
+    <string name="garmin_import_success">Imported %1$s</string>
+    <string name="garmin_import_importing">Importing workout…</string>
+
     <!-- Pace Popup Resume Button -->
     <string name="btn_resume_workout">▶ RESUME WORKOUT</string>
 

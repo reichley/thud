@@ -75,6 +75,9 @@ dependencies {
     implementation(libs.material)
 
     testImplementation(libs.junit)
+    // Real org.json on the JVM so Garmin workout JSON unit tests parse payloads
+    testImplementation("org.json:json:20240303")
+    testImplementation("org.xerial:sqlite-jdbc:3.45.1.0")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 
