@@ -191,6 +191,18 @@ class GarminConnectUploader(private val context: Context) {
         val message: String? = null
     )
 
+    /**
+     * Result of an authenticated GET against connectapi.garmin.com.
+     * Used by [io.github.avikulin.thud.service.garmin.GarminWorkoutClient] so
+     * workout import reuses the same OAuth2 token refresh as FIT upload.
+     */
+    sealed class AuthenticatedGetResult {
+        data class Success(val body: String, val code: Int) : AuthenticatedGetResult()
+        data class HttpError(val code: Int, val body: String) : AuthenticatedGetResult()
+        object Unauthenticated : AuthenticatedGetResult()
+        data class NetworkError(val message: String) : AuthenticatedGetResult()
+    }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -408,6 +420,66 @@ class GarminConnectUploader(private val context: Context) {
         } else {
             null
         }
+    }
+
+    /**
+     * Authenticated GET against the Garmin Connect direct API.
+     * Reuses [ensureValidOAuth2Token] and the same Bearer / DI-Backend / NK headers
+     * as FIT upload. On 401/403, forces one OAuth2 refresh and retries.
+     *
+     * @param path Absolute path beginning with `/`, optionally including a query string
+     */
+    fun authenticatedGet(path: String): AuthenticatedGetResult {
+        val token = ensureValidOAuth2Token() ?: return AuthenticatedGetResult.Unauthenticated
+        val first = executeAuthenticatedGet(path, token)
+        if (first is AuthenticatedGetResult.HttpError && (first.code == 401 || first.code == 403)) {
+            Log.w(TAG, "Authenticated GET $path rejected (${first.code}), refreshing token")
+            val refreshed = forceRefreshOAuth2Token() ?: return AuthenticatedGetResult.Unauthenticated
+            val retry = executeAuthenticatedGet(path, refreshed)
+            if (retry is AuthenticatedGetResult.HttpError && (retry.code == 401 || retry.code == 403)) {
+                lastExchangeWasAuthFailure = true
+                return AuthenticatedGetResult.Unauthenticated
+            }
+            return retry
+        }
+        return first
+    }
+
+    private fun executeAuthenticatedGet(path: String, token: String): AuthenticatedGetResult {
+        return try {
+            val url = if (path.startsWith("http")) path else "$OAUTH_BASE$path"
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("DI-Backend", "connectapi.garmin.com")
+                .header("NK", "NT")
+                .get()
+                .build()
+            val response = client.newCall(request).execute()
+            val body = response.body?.string() ?: ""
+            val code = response.code
+            val successful = response.isSuccessful
+            response.close()
+            if (successful) {
+                AuthenticatedGetResult.Success(body, code)
+            } else {
+                AuthenticatedGetResult.HttpError(code, body)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Authenticated GET failed: ${e.message}", e)
+            AuthenticatedGetResult.NetworkError(e.message ?: "network error")
+        }
+    }
+
+    /**
+     * Force an OAuth1→OAuth2 exchange even if the cached token has not expired.
+     */
+    private fun forceRefreshOAuth2Token(): String? {
+        val oauth1Token = encryptedPrefs.getString(KEY_OAUTH1_TOKEN, null) ?: return null
+        val oauth1Secret = encryptedPrefs.getString(KEY_OAUTH1_SECRET, null) ?: return null
+        val (cKey, cSecret) = getConsumerCredentials()
+        val success = exchangeOAuth1ForOAuth2(cKey, cSecret, oauth1Token, oauth1Secret)
+        return if (success) encryptedPrefs.getString(KEY_OAUTH2_TOKEN, null) else null
     }
 
     /**

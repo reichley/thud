@@ -36,7 +36,11 @@ data class Workout(
     val adjustmentScope: AdjustmentScope = AdjustmentScope.ALL_STEPS,
 
     // Timestamp of last execution (for list ordering)
-    val lastExecutedAt: Long? = null
+    val lastExecutedAt: Long? = null,
+
+    // Garmin Connect source identifiers for re-sync / deduplication
+    val garminWorkoutId: Long? = null,
+    val garminScheduledDate: String? = null
 ) {
     /** Whether this is a system workout (warmup/cooldown template). */
     val isSystemWorkout: Boolean get() = systemWorkoutType != null

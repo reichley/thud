@@ -19,7 +19,7 @@ import java.io.File
  */
 @Database(
     entities = [Workout::class, WorkoutStep::class, SpeedCalibrationPoint::class],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -283,6 +283,18 @@ abstract class TreadmillHudDatabase : RoomDatabase() {
         }
 
         /**
+         * Migration from version 11 to 12:
+         * - Add garminWorkoutId / garminScheduledDate for Garmin Connect import dedup
+         *
+         * Existing user workouts are preserved (nullable columns, no table rebuild).
+         */
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                TreadmillHudMigrations.MIGRATION_11_12_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        /**
          * Get a database instance for a specific absolute path.
          * Each profile has its own DB at files/profiles/<id>/treadmillhud.db.
          */
@@ -317,7 +329,7 @@ abstract class TreadmillHudDatabase : RoomDatabase() {
                 TreadmillHudDatabase::class.java,
                 dbPath
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, createMigration10to11(context))
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, createMigration10to11(context), MIGRATION_11_12)
                 .build()
         }
     }

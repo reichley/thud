@@ -42,6 +42,19 @@
                 android:layout_height="0dp"
                 android:layout_weight="1" />
 
+            <!-- Garmin import button -->
+            <Button
+                android:id="@+id/btnGarminImport"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="4dp"
+                android:text="@string/garmin_import_button"
+                android:textColor="@color/text_primary"
+                android:backgroundTint="@color/button_secondary"
+                android:textAllCaps="false"
+                android:minWidth="0dp"
+                android:paddingHorizontal="@dimen/editor_padding" />
+
             <!-- Add workout button -->
             <Button
                 android:id="@+id/btnAddWorkout"

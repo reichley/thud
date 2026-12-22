@@ -13,8 +13,10 @@ import io.github.avikulin.thud.domain.model.AdjustmentScope
 import io.github.avikulin.thud.domain.model.DurationType
 import io.github.avikulin.thud.domain.model.StepType
 import io.github.avikulin.thud.service.SettingsManager
+import io.github.avikulin.thud.service.garmin.GarminWorkoutConverter
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.TssCalculator
+import io.github.avikulin.thud.util.WorkoutDefaults
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -134,7 +136,18 @@ class WorkoutEditorViewModel(application: Application) : AndroidViewModel(applic
     private var thresholdPaceKph: Double = SettingsManager.DEFAULT_THRESHOLD_PACE_KPH
     private var defaultIncline: Double = SettingsManager.DEFAULT_INCLINE
     private var userLthrBpm: Int = SettingsManager.DEFAULT_USER_LTHR_BPM
+    private var userFtpWatts: Int = SettingsManager.DEFAULT_USER_FTP_WATTS
     private var hrRest: Int = SettingsManager.DEFAULT_USER_HR_REST
+    private var hrZone2StartPercent: Double = SettingsManager.DEFAULT_HR_ZONE2_START_PERCENT.toDouble()
+    private var hrZone3StartPercent: Double = SettingsManager.DEFAULT_HR_ZONE3_START_PERCENT.toDouble()
+    private var hrZone4StartPercent: Double = SettingsManager.DEFAULT_HR_ZONE4_START_PERCENT.toDouble()
+    private var hrZone5StartPercent: Double = SettingsManager.DEFAULT_HR_ZONE5_START_PERCENT.toDouble()
+    private var powerZone2StartPercent: Double = SettingsManager.DEFAULT_POWER_ZONE2_START_PERCENT.toDouble()
+    private var powerZone3StartPercent: Double = SettingsManager.DEFAULT_POWER_ZONE3_START_PERCENT.toDouble()
+    private var powerZone4StartPercent: Double = SettingsManager.DEFAULT_POWER_ZONE4_START_PERCENT.toDouble()
+    private var powerZone5StartPercent: Double = SettingsManager.DEFAULT_POWER_ZONE5_START_PERCENT.toDouble()
+    private var treadmillMinSpeedKph: Double = SettingsManager.DEFAULT_TREADMILL_MIN_SPEED_KPH
+    private var treadmillMaxSpeedKph: Double = SettingsManager.DEFAULT_TREADMILL_MAX_SPEED_KPH
 
     init {
         val database = TreadmillHudDatabase.getActiveInstance(application)
@@ -176,10 +189,61 @@ class WorkoutEditorViewModel(application: Application) : AndroidViewModel(applic
             SettingsManager.PREF_USER_LTHR_BPM,
             SettingsManager.DEFAULT_USER_LTHR_BPM
         )
+        userFtpWatts = prefs.getInt(
+            SettingsManager.PREF_USER_FTP_WATTS,
+            SettingsManager.DEFAULT_USER_FTP_WATTS
+        )
         hrRest = prefs.getInt(
             SettingsManager.PREF_USER_HR_REST,
             SettingsManager.DEFAULT_USER_HR_REST
         )
+        hrZone2StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_HR_ZONE2_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE2_START_PERCENT)
+        hrZone3StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_HR_ZONE3_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE3_START_PERCENT)
+        hrZone4StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_HR_ZONE4_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE4_START_PERCENT)
+        hrZone5StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_HR_ZONE5_START_PERCENT, SettingsManager.DEFAULT_HR_ZONE5_START_PERCENT)
+        powerZone2StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_POWER_ZONE2_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE2_START_PERCENT)
+        powerZone3StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_POWER_ZONE3_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE3_START_PERCENT)
+        powerZone4StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_POWER_ZONE4_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE4_START_PERCENT)
+        powerZone5StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_POWER_ZONE5_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE5_START_PERCENT)
+        treadmillMinSpeedKph = prefs.getFloat(
+            SettingsManager.PREF_TREADMILL_MIN_SPEED_KPH,
+            SettingsManager.DEFAULT_TREADMILL_MIN_SPEED_KPH.toFloat()
+        ).toDouble()
+        treadmillMaxSpeedKph = prefs.getFloat(
+            SettingsManager.PREF_TREADMILL_MAX_SPEED_KPH,
+            SettingsManager.DEFAULT_TREADMILL_MAX_SPEED_KPH.toFloat()
+        ).toDouble()
+    }
+
+    fun garminConvertProfile(): GarminWorkoutConverter.Profile {
+        return GarminWorkoutConverter.Profile(
+            thresholdPaceKph = thresholdPaceKph,
+            lthrBpm = userLthrBpm,
+            ftpWatts = userFtpWatts,
+            hrZone2StartPercent = hrZone2StartPercent,
+            hrZone3StartPercent = hrZone3StartPercent,
+            hrZone4StartPercent = hrZone4StartPercent,
+            hrZone5StartPercent = hrZone5StartPercent,
+            powerZone2StartPercent = powerZone2StartPercent,
+            powerZone3StartPercent = powerZone3StartPercent,
+            powerZone4StartPercent = powerZone4StartPercent,
+            powerZone5StartPercent = powerZone5StartPercent,
+            minSpeedKph = treadmillMinSpeedKph,
+            maxSpeedKph = treadmillMaxSpeedKph
+        )
+    }
+
+    /**
+     * Save a converted Garmin workout (insert or update by garminWorkoutId) and select it.
+     */
+    suspend fun importGarminWorkout(
+        converted: GarminWorkoutConverter.ConvertedWorkout
+    ): Long {
+        val workoutId = repository.importOrUpdateGarminWorkout(converted.workout, converted.steps)
+        if (workoutId > 0L) {
+            selectWorkout(workoutId, forceReload = true)
+        }
+        return workoutId
     }
 
     // ==================== Workout List Operations ====================
@@ -201,8 +265,8 @@ class WorkoutEditorViewModel(application: Application) : AndroidViewModel(applic
      * Select a workout for editing.
      * Clears undo history when switching workouts.
      */
-    fun selectWorkout(workoutId: Long) {
-        if (workoutId == _selectedWorkoutId.value) return
+    fun selectWorkout(workoutId: Long, forceReload: Boolean = false) {
+        if (!forceReload && workoutId == _selectedWorkoutId.value) return
 
         viewModelScope.launch {
             _isLoading.value = true
@@ -854,11 +918,14 @@ class WorkoutEditorViewModel(application: Application) : AndroidViewModel(applic
             name = name,
             description = _workoutDescription.value.trim().ifEmpty { null },
             estimatedTss = _summary.value.estimatedTss,
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
             systemWorkoutType = existing?.systemWorkoutType,
             useDefaultWarmup = _warmupEnabled.value,
             useDefaultCooldown = _cooldownEnabled.value,
             adjustmentScope = _adjustmentScope.value,
-            lastExecutedAt = existing?.lastExecutedAt
+            lastExecutedAt = existing?.lastExecutedAt,
+            garminWorkoutId = existing?.garminWorkoutId,
+            garminScheduledDate = existing?.garminScheduledDate
         )
 
         repository.saveWorkout(workout, _steps.value)
@@ -877,7 +944,7 @@ class WorkoutEditorViewModel(application: Application) : AndroidViewModel(applic
      * All new steps get unique negative temp IDs for proper DiffUtil tracking.
      */
     fun createDefaultStep(type: StepType): WorkoutStep {
-        val pace = getDefaultPaceForType(type)
+        val pace = WorkoutDefaults.defaultPaceKph(type, thresholdPaceKph)
         val tempId = nextTempId()
         return when (type) {
             StepType.WARMUP -> WorkoutStep(
@@ -940,19 +1007,6 @@ class WorkoutEditorViewModel(application: Application) : AndroidViewModel(applic
                 inclineTargetPercent = 0.0,
                 repeatCount = 4
             )
-        }
-    }
-
-    /**
-     * Get default pace for step type based on threshold pace.
-     */
-    private fun getDefaultPaceForType(type: StepType): Double {
-        return when (type) {
-            StepType.WARMUP, StepType.COOLDOWN -> thresholdPaceKph * 0.65  // Zone 1
-            StepType.RECOVER -> thresholdPaceKph * 0.75                     // Zone 2
-            StepType.RUN -> thresholdPaceKph * 0.88                         // Zone 3
-            StepType.REST -> 0.0                                            // Treadmill minimum
-            StepType.REPEAT -> 0.0                                          // N/A
         }
     }
 

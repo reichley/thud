@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:minHeight="@dimen/garmin_import_row_min_height"
+    android:orientation="vertical"
+    android:paddingHorizontal="@dimen/workout_list_item_padding"
+    android:paddingVertical="8dp">
+
+    <TextView
+        android:id="@+id/tvGarminWorkoutName"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/text_editor_input"
+        tools:text="Tempo Tuesday" />
+
+    <TextView
+        android:id="@+id/tvGarminWorkoutSubtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/text_label"
+        android:textSize="@dimen/text_step_details"
+        tools:text="2026-12-23" />
+</LinearLayout>

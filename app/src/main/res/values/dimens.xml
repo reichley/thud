@@ -191,6 +191,13 @@
     <dimen name="workout_list_search_height">48dp</dimen>
     <item name="workout_list_width_fraction" format="float" type="dimen">0.25</item>
 
+    <!-- Garmin import dialog (touch-friendly on 1920×1080 treadmill screens) -->
+    <dimen name="garmin_import_dialog_padding">20dp</dimen>
+    <dimen name="garmin_import_section_spacing">12dp</dimen>
+    <dimen name="garmin_import_row_min_height">56dp</dimen>
+    <dimen name="garmin_import_list_max_height">280dp</dimen>
+    <dimen name="garmin_import_button_height">48dp</dimen>
+
     <!-- ==================== HR Device Dialog ==================== -->
 
     <dimen name="dialog_padding">24dp</dimen>

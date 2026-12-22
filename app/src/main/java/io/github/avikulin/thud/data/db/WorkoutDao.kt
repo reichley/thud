@@ -40,6 +40,9 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts WHERE systemWorkoutType = :type LIMIT 1")
     suspend fun getSystemWorkout(type: String): Workout?
 
+    @Query("SELECT * FROM workouts WHERE garminWorkoutId = :garminWorkoutId LIMIT 1")
+    suspend fun getWorkoutByGarminId(garminWorkoutId: Long): Workout?
+
     @Query("UPDATE workouts SET lastExecutedAt = :timestamp WHERE id = :workoutId")
     suspend fun updateLastExecutedAt(workoutId: Long, timestamp: Long)
 
