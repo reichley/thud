@@ -11,12 +11,14 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.data.model.WorkoutDataPoint
+import io.github.avikulin.thud.ui.components.CoursePanelView
 import io.github.avikulin.thud.ui.components.LiveChartSeriesVisibility
 import io.github.avikulin.thud.ui.components.WorkoutChart
 
@@ -44,12 +46,17 @@ class ChartManager(
 
     private var containerView: LinearLayout? = null
     private var chartView: WorkoutChart? = null
+    private var coursePanelView: CoursePanelView? = null
+    private var plotHost: FrameLayout? = null
     private var toggleSpeedBtn: TextView? = null
     private var toggleInclineBtn: TextView? = null
     private var toggleHrBtn: TextView? = null
     private var togglePowerBtn: TextView? = null
     private var toggleVeBtn: TextView? = null
     private var toggleFullScaleBtn: TextView? = null
+    private var toggleCourseBtn: TextView? = null
+    private var courseMode: CourseModeManager? = null
+    var onPickCourse: (() -> Unit)? = null
     private val chartUpdateHandler = Handler(Looper.getMainLooper())
     private var chartTimerActive = false
     private val chartUpdateRunnable = object : Runnable {
@@ -132,6 +139,7 @@ class ChartManager(
 
         // Apply visibility states to chart
         applyVisibilityToChart()
+        applyCourseSlotMode()
 
         // Start periodic chart updates
         scheduleChartUpdate()
@@ -160,10 +168,24 @@ class ChartManager(
             layoutParams = LinearLayout.LayoutParams(toggleWidth, chartHeight)
         }
 
-        // Six toggles share the column. Power and VE are hidden (GONE) until their
-        // sensor is attached, and the remaining buttons take the free space.
+        // Course/Metrics plus the series toggles share the column. Power and VE are
+        // hidden (GONE) until their sensor is attached, and the remaining buttons
+        // take the free space.
         val baseTextSizePx = context.resources.getDimension(R.dimen.chart_toggle_button_text_size)
         val iconSize = (baseTextSizePx * 1.28f).toInt()
+
+        toggleCourseBtn = createToggleButton(
+            context,
+            context.getString(R.string.course_toggle_course),
+            R.color.course_toggle,
+            R.color.course_toggle_dim,
+            courseMode?.isCourseSlot() == true
+        ) {
+            courseMode?.toggleSlotMode()
+            applyCourseSlotMode()
+        }
+        toggleCourseBtn?.typeface = Typeface.DEFAULT_BOLD
+        toggleContainer.addView(toggleCourseBtn)
 
         // Speed: runner drawable (tinted to speed color)
         toggleSpeedBtn = createToggleButton(context, "", R.color.chart_speed, R.color.chart_speed_dim, showSpeed) {
@@ -237,7 +259,7 @@ class ChartManager(
 
         container.addView(toggleContainer)
 
-        // Right side: chart
+        // Right side: metrics chart or course panel in the same slot
         val chart = chartView ?: WorkoutChart(context).apply {
             applyUserSettings(WorkoutChart.ChartUserSettings(
                 lthrBpm = state.userLthrBpm,
@@ -256,14 +278,91 @@ class ChartManager(
             setZoomTimeframeMinutes(state.chartZoomTimeframeMinutes)
         }.also { chartView = it }
 
-        val chartParams = LinearLayout.LayoutParams(
+        val plotParams = LinearLayout.LayoutParams(
             totalWidth - toggleWidth,
             chartHeight
         )
-        chart.layoutParams = chartParams
-        container.addView(chart)
+        val host = plotHost ?: FrameLayout(context).also { plotHost = it }
+        host.layoutParams = plotParams
+        if (chart.parent != null) {
+            (chart.parent as? ViewGroup)?.removeView(chart)
+        }
+        chart.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        if (chart.parent == null) host.addView(chart)
+
+        val panel = coursePanelView ?: CoursePanelView(context).also { created ->
+            created.onPickCourse = { onPickCourse?.invoke() }
+            created.onToggleAutoIncline = {
+                val manager = courseMode
+                if (manager != null) manager.setAutoIncline(!manager.autoIncline)
+            }
+            created.onCycleGradeScale = {
+                val manager = courseMode
+                if (manager != null) {
+                    val scales = CourseModeManager.GRADE_SCALES
+                    val next = scales[(scales.indexOf(manager.gradeScalePercent) + 1).mod(scales.size)]
+                    manager.setGradeScale(next)
+                }
+            }
+            coursePanelView = created
+        }
+        if (panel.parent != null) {
+            (panel.parent as? ViewGroup)?.removeView(panel)
+        }
+        panel.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        if (panel.parent == null) host.addView(panel)
+        if (host.parent != null) {
+            (host.parent as? ViewGroup)?.removeView(host)
+        }
+        container.addView(host)
 
         return container
+    }
+
+    fun attachCourseMode(manager: CourseModeManager) {
+        courseMode = manager
+        manager.onStateChanged = {
+            chartUpdateHandler.post {
+                applyCourseSlotMode()
+                refreshCoursePanel()
+            }
+        }
+    }
+
+    private fun applyCourseSlotMode() {
+        val courseSlot = courseMode?.isCourseSlot() == true
+        chartView?.visibility = if (courseSlot) View.GONE else View.VISIBLE
+        coursePanelView?.visibility = if (courseSlot) View.VISIBLE else View.GONE
+        val seriesVisibility = if (courseSlot) View.GONE else View.VISIBLE
+        toggleSpeedBtn?.visibility = seriesVisibility
+        toggleInclineBtn?.visibility = seriesVisibility
+        toggleHrBtn?.visibility = seriesVisibility
+        toggleFullScaleBtn?.visibility = seriesVisibility
+        if (courseSlot) {
+            togglePowerBtn?.visibility = View.GONE
+            toggleVeBtn?.visibility = View.GONE
+        } else {
+            applyVisibilityToChart()
+        }
+        toggleCourseBtn?.let { btn ->
+            val active = courseSlot
+            btn.text = service.getString(
+                if (active) R.string.course_toggle_metrics else R.string.course_toggle_course
+            )
+            updateToggleButtonState(btn, active, R.color.course_toggle, R.color.course_toggle_dim)
+        }
+        refreshCoursePanel()
+    }
+
+    fun refreshCoursePanel() {
+        val manager = courseMode ?: return
+        coursePanelView?.bind(manager.snapshot())
     }
 
     /**
@@ -526,6 +625,9 @@ class ChartManager(
             applyVisibilityToChart()
         }
         chartView?.setData(workoutRecorder.getWorkoutData())
+        if (courseMode?.isCourseSlot() == true) {
+            refreshCoursePanel()
+        }
     }
 
     /** Redraw axis labels after the unit system changes. Does not send a speed. */
@@ -678,12 +780,17 @@ class ChartManager(
         }
         containerView = null
         chartView = null
+        coursePanelView = null
+        plotHost = null
         toggleSpeedBtn = null
         toggleInclineBtn = null
         toggleHrBtn = null
         togglePowerBtn = null
         toggleVeBtn = null
         toggleFullScaleBtn = null
+        toggleCourseBtn = null
+        courseMode?.onStateChanged = null
+        courseMode = null
         state.isChartVisible.set(false)
     }
 }

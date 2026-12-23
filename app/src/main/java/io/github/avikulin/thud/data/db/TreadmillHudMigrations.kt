@@ -13,4 +13,24 @@ object TreadmillHudMigrations {
         "ALTER TABLE workouts ADD COLUMN garminWorkoutId INTEGER DEFAULT NULL",
         "ALTER TABLE workouts ADD COLUMN garminScheduledDate TEXT DEFAULT NULL"
     )
+
+    /**
+     * Version 12 → 13: saved GPX / Garmin courses for Course Mode.
+     */
+    val MIGRATION_12_13_SQL = listOf(
+        """
+        CREATE TABLE IF NOT EXISTS courses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            name TEXT NOT NULL,
+            garminCourseId INTEGER,
+            source TEXT NOT NULL,
+            pointsJson TEXT NOT NULL,
+            distanceMeters REAL NOT NULL,
+            elevationGainMeters REAL NOT NULL,
+            importedAt INTEGER NOT NULL,
+            lastUsedAt INTEGER
+        )
+        """.trimIndent(),
+        "CREATE INDEX IF NOT EXISTS index_courses_garminCourseId ON courses(garminCourseId)"
+    )
 }

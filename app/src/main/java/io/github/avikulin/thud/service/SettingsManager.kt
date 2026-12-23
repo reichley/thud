@@ -87,6 +87,10 @@ class SettingsManager(
         const val PREF_INCLINE_POWER_COEFFICIENT = "incline_power_coefficient"
         const val PREF_CHART_VISIBLE = "chart_visible"
         const val PREF_WORKOUT_PANEL_VISIBLE = "workout_panel_visible"
+        const val PREF_COURSE_SLOT_MODE = "course_slot_mode"
+        const val PREF_COURSE_AUTO_INCLINE = "course_auto_incline"
+        const val PREF_COURSE_GRADE_SCALE = "course_grade_scale"
+        const val PREF_COURSE_SELECTED_ID = "course_selected_id"
         const val PREF_THRESHOLD_PACE_KPH = "threshold_pace_kph"
         const val PREF_DEFAULT_INCLINE = "default_incline"
 

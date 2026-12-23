@@ -227,6 +227,19 @@
     <dimen name="chart_toggle_button_corner_radius">1dp</dimen>
     <dimen name="chart_toggle_button_stroke_width">1dp</dimen>
 
+    <!-- ==================== Course Mode Panel ==================== -->
+    <dimen name="course_panel_padding">6dp</dimen>
+    <dimen name="course_plot_padding">8dp</dimen>
+    <dimen name="course_route_stroke">3dp</dimen>
+    <dimen name="course_elevation_stroke">2dp</dimen>
+    <dimen name="course_position_radius">6dp</dimen>
+    <dimen name="course_title_text_size">16sp</dimen>
+    <dimen name="course_stats_text_size">13sp</dimen>
+    <dimen name="course_empty_text_size">14sp</dimen>
+    <dimen name="course_control_button_height">40dp</dimen>
+    <dimen name="course_control_button_margin">3dp</dimen>
+    <dimen name="course_picker_row_padding">12dp</dimen>
+
     <!-- ==================== Remote Control Config ==================== -->
 
     <dimen name="remote_list_item_height">56dp</dimen>

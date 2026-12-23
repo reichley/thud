@@ -187,6 +187,16 @@
     <color name="chart_toggle_inactive_stroke">#403A3A58</color>
     <color name="chart_toggle_active_stroke">#804A4A68</color>
 
+    <!-- ==================== Course Mode ==================== -->
+    <color name="course_route_remaining">#666688</color>
+    <color name="course_route_completed">#7EEBFF</color>
+    <color name="course_position_dot">#FFCA28</color>
+    <color name="course_elevation_remaining">#33555575</color>
+    <color name="course_elevation_completed">#665A8A70</color>
+    <color name="course_elevation_line">#AD7EFF</color>
+    <color name="course_toggle">#7EEBFF</color>
+    <color name="course_toggle_dim">#3A7580</color>
+
     <!-- ==================== Remote Control Button ==================== -->
 
     <!-- No permission state (dark red) -->

@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import io.github.avikulin.thud.data.entity.Course
 import io.github.avikulin.thud.data.entity.SpeedCalibrationPoint
 import io.github.avikulin.thud.data.entity.Workout
 import io.github.avikulin.thud.data.entity.WorkoutStep
@@ -18,8 +19,8 @@ import java.io.File
  * Room database for tHUD app.
  */
 @Database(
-    entities = [Workout::class, WorkoutStep::class, SpeedCalibrationPoint::class],
-    version = 12,
+    entities = [Workout::class, WorkoutStep::class, SpeedCalibrationPoint::class, Course::class],
+    version = 13,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -27,6 +28,7 @@ abstract class TreadmillHudDatabase : RoomDatabase() {
 
     abstract fun workoutDao(): WorkoutDao
     abstract fun speedCalibrationDao(): SpeedCalibrationDao
+    abstract fun courseDao(): CourseDao
 
     companion object {
         private const val DATABASE_NAME = "treadmillhud.db"
@@ -295,6 +297,16 @@ abstract class TreadmillHudDatabase : RoomDatabase() {
         }
 
         /**
+         * Migration from version 12 to 13:
+         * - Add courses table for GPX Course Mode
+         */
+        internal val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                TreadmillHudMigrations.MIGRATION_12_13_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        /**
          * Get a database instance for a specific absolute path.
          * Each profile has its own DB at files/profiles/<id>/treadmillhud.db.
          */
@@ -329,7 +341,7 @@ abstract class TreadmillHudDatabase : RoomDatabase() {
                 TreadmillHudDatabase::class.java,
                 dbPath
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, createMigration10to11(context), MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, createMigration10to11(context), MIGRATION_11_12, MIGRATION_12_13)
                 .build()
         }
     }
