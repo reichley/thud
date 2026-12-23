@@ -3,6 +3,7 @@ package io.github.avikulin.thud.service
 import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Context
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -87,6 +88,8 @@ class HUDDisplayManager(
     private var tvBreathingValue: TextView? = null
     private var tvBreathingUnit: TextView? = null
     private var tvTrainingMetrics: TextView? = null
+    private var btnVolumeUp: View? = null
+    private var btnVolumeDown: View? = null
     private var btnWorkouts: View? = null
     private var btnChart: ImageView? = null
     private var btnCamera: ImageView? = null
@@ -209,6 +212,8 @@ class HUDDisplayManager(
             tvBreathingValue = topView?.findViewById(R.id.tvBreathingValue)
             tvBreathingUnit = topView?.findViewById(R.id.tvBreathingUnit)
             tvTrainingMetrics = topView?.findViewById(R.id.tvTrainingMetrics)
+            btnVolumeUp = topView?.findViewById(R.id.btnVolumeUp)
+            btnVolumeDown = topView?.findViewById(R.id.btnVolumeDown)
             btnWorkouts = topView?.findViewById(R.id.btnWorkouts)
             btnChart = topView?.findViewById(R.id.btnChart)
             btnCamera = topView?.findViewById(R.id.btnCamera)
@@ -248,6 +253,8 @@ class HUDDisplayManager(
             dfaBox?.setOnClickListener { listener?.onDfaBoxClicked() }
             footPodBox?.setOnClickListener { listener?.onFootPodBoxClicked() }
             breathingBox?.setOnClickListener { listener?.onBreathingBoxClicked() }
+            btnVolumeUp?.setOnClickListener { adjustMediaVolume(AudioManager.ADJUST_RAISE) }
+            btnVolumeDown?.setOnClickListener { adjustMediaVolume(AudioManager.ADJUST_LOWER) }
             btnWorkouts?.setOnClickListener { listener?.onWorkoutsClicked() }
             btnChart?.setOnClickListener { listener?.onChartClicked() }
             btnCamera?.setOnClickListener { listener?.onCameraClicked() }
@@ -310,6 +317,8 @@ class HUDDisplayManager(
             tvBreathingValue = null
             tvBreathingUnit = null
             tvTrainingMetrics = null
+            btnVolumeUp = null
+            btnVolumeDown = null
             btnWorkouts = null
             btnChart = null
             btnCamera = null
@@ -893,5 +902,18 @@ class HUDDisplayManager(
         mainHandler.post {
             tvDfaLabel?.setTextColor(if (connected) colorTextPrimary else colorTextLabelDim)
         }
+    }
+
+    /**
+     * Raise or lower STREAM_MUSIC and show the system volume UI.
+     * Used because the treadmill's physical volume keys do not always reach Chrome/YouTube.
+     */
+    private fun adjustMediaVolume(direction: Int) {
+        val audioManager = service.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.adjustStreamVolume(
+            AudioManager.STREAM_MUSIC,
+            direction,
+            AudioManager.FLAG_SHOW_UI
+        )
     }
 }

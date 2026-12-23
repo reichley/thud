@@ -294,6 +294,31 @@
                 style="@style/HudText.Unit" />
         </LinearLayout>
 
+        <!-- Volume tile: stacked VOL + / VOL - for media volume while running -->
+        <LinearLayout
+            android:id="@+id/volumeBox"
+            style="@style/HudBox.Volume"
+            android:layout_marginStart="@dimen/box_margin"
+            android:layout_marginEnd="@dimen/box_margin">
+
+            <TextView
+                android:id="@+id/btnVolumeUp"
+                style="@style/HudText.Volume"
+                android:text="@string/hud_volume_up"
+                android:contentDescription="@string/hud_volume_up_content_description" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hud_volume_divider_height"
+                android:background="@color/service_button_border" />
+
+            <TextView
+                android:id="@+id/btnVolumeDown"
+                style="@style/HudText.Volume"
+                android:text="@string/hud_volume_down"
+                android:contentDescription="@string/hud_volume_down_content_description" />
+        </LinearLayout>
+
         <!-- Service Buttons Box -->
         <LinearLayout
             android:id="@+id/serviceButtonsBox"

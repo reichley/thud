@@ -33,7 +33,10 @@ data class AdjustmentConfig(
     val minSpeedKph: Double,
     val maxSpeedKph: Double,
     val minInclinePercent: Double,
-    val maxInclinePercent: Double
+    val maxInclinePercent: Double,
+    // Seconds the metric must stay continuously above max or below min before adjusting.
+    // 0 keeps the previous immediate behavior. Power uses 0; HR is user-configurable.
+    val outOfRangeHoldSeconds: Int = 0
 ) {
     companion object {
         /**
@@ -54,7 +57,8 @@ data class AdjustmentConfig(
             minSpeedKph = state.minSpeedKph,
             maxSpeedKph = state.maxSpeedKph,
             minInclinePercent = state.minInclinePercent,
-            maxInclinePercent = state.maxInclinePercent
+            maxInclinePercent = state.maxInclinePercent,
+            outOfRangeHoldSeconds = state.hrOutOfRangeHoldSeconds
         )
 
         /**
@@ -75,7 +79,8 @@ data class AdjustmentConfig(
             minSpeedKph = state.minSpeedKph,
             maxSpeedKph = state.maxSpeedKph,
             minInclinePercent = state.minInclinePercent,
-            maxInclinePercent = state.maxInclinePercent
+            maxInclinePercent = state.maxInclinePercent,
+            outOfRangeHoldSeconds = 0
         )
     }
 }
@@ -108,6 +113,10 @@ class AdjustmentController {
     private var lastEvaluationTimeMs: Long = 0
     private var stepStartTimeMs: Long = 0
     private var settlingStartTimeMs: Long = 0  // When to start counting settling time (reset on resume)
+    private var outOfRangeHoldStartTimeMs: Long = 0
+    private var outOfRangeSide: OutOfRangeSide = OutOfRangeSide.NONE
+
+    private enum class OutOfRangeSide { NONE, ABOVE, BELOW }
 
     enum class MetricTrend { RISING, FALLING, STABLE }
 
@@ -141,6 +150,7 @@ class AdjustmentController {
         settlingStartTimeMs = currentElapsedMs
         lastAdjustmentTimeMs = 0
         lastEvaluationTimeMs = 0
+        resetOutOfRangeHold()
     }
 
     /**
@@ -153,6 +163,7 @@ class AdjustmentController {
         settlingStartTimeMs = currentElapsedMs
         lastAdjustmentTimeMs = 0
         lastEvaluationTimeMs = 0
+        resetOutOfRangeHold()
     }
 
     /**
@@ -272,7 +283,22 @@ class AdjustmentController {
 
         // In range - no action needed
         if (valueAboveMax <= 0 && valueBelowMin <= 0) {
+            resetOutOfRangeHold()
             return AdjustmentResult.NoAdjustment
+        }
+
+        val currentSide = if (valueAboveMax > 0) OutOfRangeSide.ABOVE else OutOfRangeSide.BELOW
+        if (currentSide != outOfRangeSide) {
+            outOfRangeSide = currentSide
+            outOfRangeHoldStartTimeMs = currentTimeMs
+        }
+
+        val holdMs = config.outOfRangeHoldSeconds * 1000L
+        val heldMs = currentTimeMs - outOfRangeHoldStartTimeMs
+        if (holdMs > 0 && heldMs < holdMs) {
+            return AdjustmentResult.Waiting(
+                "$metricName ${currentValue.toInt()} out of range, hold ${heldMs / 1000}s / ${config.outOfRangeHoldSeconds}s"
+            )
         }
 
         val minTimeBetweenAdjMs = config.minTimeBetweenAdjSeconds * 1000L
@@ -421,6 +447,12 @@ class AdjustmentController {
         lastEvaluationTimeMs = 0
         stepStartTimeMs = 0
         settlingStartTimeMs = 0
+        resetOutOfRangeHold()
+    }
+
+    private fun resetOutOfRangeHold() {
+        outOfRangeHoldStartTimeMs = 0
+        outOfRangeSide = OutOfRangeSide.NONE
     }
 
     // ==================== State Persistence ====================
@@ -433,7 +465,10 @@ class AdjustmentController {
             stepStartTimeMs = stepStartTimeMs,
             settlingStartTimeMs = settlingStartTimeMs,
             lastAdjustmentTimeMs = lastAdjustmentTimeMs,
-            lastEvaluationTimeMs = lastEvaluationTimeMs
+            lastEvaluationTimeMs = lastEvaluationTimeMs,
+            outOfRangeHoldStartTimeMs = outOfRangeHoldStartTimeMs,
+            outOfRangeAboveMax = outOfRangeSide == OutOfRangeSide.ABOVE,
+            outOfRangeBelowMin = outOfRangeSide == OutOfRangeSide.BELOW
         )
     }
 
@@ -445,6 +480,12 @@ class AdjustmentController {
         settlingStartTimeMs = state.settlingStartTimeMs
         lastAdjustmentTimeMs = state.lastAdjustmentTimeMs
         lastEvaluationTimeMs = state.lastEvaluationTimeMs
+        outOfRangeHoldStartTimeMs = state.outOfRangeHoldStartTimeMs
+        outOfRangeSide = when {
+            state.outOfRangeAboveMax -> OutOfRangeSide.ABOVE
+            state.outOfRangeBelowMin -> OutOfRangeSide.BELOW
+            else -> OutOfRangeSide.NONE
+        }
         Log.d(TAG, "Restored adjustment controller state")
     }
 }
