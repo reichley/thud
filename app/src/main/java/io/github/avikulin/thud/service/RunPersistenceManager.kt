@@ -64,7 +64,10 @@ data class AdjustmentControllerState(
     val stepStartTimeMs: Long,
     val settlingStartTimeMs: Long,
     val lastAdjustmentTimeMs: Long,
-    val lastEvaluationTimeMs: Long
+    val lastEvaluationTimeMs: Long,
+    val outOfRangeHoldStartTimeMs: Long = 0,
+    val outOfRangeAboveMax: Boolean = false,
+    val outOfRangeBelowMin: Boolean = false
 )
 
 /**
@@ -341,6 +344,9 @@ class RunPersistenceManager(
             put("set", state.settlingStartTimeMs)
             put("lat", state.lastAdjustmentTimeMs)
             put("let", state.lastEvaluationTimeMs)
+            put("ooh", state.outOfRangeHoldStartTimeMs)
+            put("ooa", state.outOfRangeAboveMax)
+            put("oob", state.outOfRangeBelowMin)
         }
     }
 
@@ -468,7 +474,10 @@ class RunPersistenceManager(
             stepStartTimeMs = json.getLong("sst"),
             settlingStartTimeMs = json.getLong("set"),
             lastAdjustmentTimeMs = json.getLong("lat"),
-            lastEvaluationTimeMs = json.getLong("let")
+            lastEvaluationTimeMs = json.getLong("let"),
+            outOfRangeHoldStartTimeMs = json.optLong("ooh", 0L),
+            outOfRangeAboveMax = json.optBoolean("ooa", false),
+            outOfRangeBelowMin = json.optBoolean("oob", false)
         )
     }
 }

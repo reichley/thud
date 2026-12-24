@@ -29,6 +29,28 @@
         <item name="android:background">@color/box_heart_rate</item>
     </style>
 
+    <!-- Compact split volume tile: wrap content so metric boxes keep their width -->
+    <style name="HudBox.Volume">
+        <item name="android:layout_width">@dimen/hud_volume_tile_width</item>
+        <item name="android:layout_weight">0</item>
+        <item name="android:background">@color/box_interactive</item>
+        <item name="android:padding">0dp</item>
+    </style>
+
+    <!-- Volume half-tile label -->
+    <style name="HudText.Volume">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">@dimen/hud_volume_text_size</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:background">@color/box_interactive</item>
+    </style>
+
     <!-- Service buttons box -->
     <style name="HudBox.Service">
         <item name="android:layout_width">wrap_content</item>

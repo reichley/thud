@@ -131,6 +131,7 @@ class SettingsManager(
         const val PREF_HR_TREND_WINDOW_SECONDS = "hr_trend_window_seconds"
         const val PREF_HR_TREND_THRESHOLD = "hr_trend_threshold"
         const val PREF_HR_SETTLING_TIME_SECONDS = "hr_settling_time_seconds"
+        const val PREF_HR_OUT_OF_RANGE_HOLD_SECONDS = "hr_out_of_range_hold_seconds"
         const val PREF_HR_MIN_TIME_BETWEEN_ADJ_SECONDS = "hr_min_time_between_adj_seconds"
         const val PREF_HR_SPEED_ADJUSTMENT_KPH = "hr_speed_adjustment_kph"
         const val PREF_HR_SPEED_URGENT_ADJUSTMENT_KPH = "hr_speed_urgent_adjustment_kph"
@@ -247,6 +248,7 @@ class SettingsManager(
         const val DEFAULT_HR_TREND_WINDOW_SECONDS = 30
         const val DEFAULT_HR_TREND_THRESHOLD = 2.0
         const val DEFAULT_HR_SETTLING_TIME_SECONDS = 30
+        const val DEFAULT_HR_OUT_OF_RANGE_HOLD_SECONDS = 10
         const val DEFAULT_HR_MIN_TIME_BETWEEN_ADJ_SECONDS = 10
         const val DEFAULT_HR_SPEED_ADJUSTMENT_KPH = 0.1
         const val DEFAULT_HR_SPEED_URGENT_ADJUSTMENT_KPH = 0.5
@@ -358,6 +360,7 @@ class SettingsManager(
     private var spinnerHrTrendWindow: TouchSpinner? = null
     private var spinnerHrTrendThreshold: TouchSpinner? = null
     private var spinnerHrSettlingTime: TouchSpinner? = null
+    private var spinnerHrOutOfRangeHold: TouchSpinner? = null
     private var spinnerHrAdjCooldown: TouchSpinner? = null
     private var spinnerHrSpeedAdj: TouchSpinner? = null
     private var spinnerHrSpeedUrgentAdj: TouchSpinner? = null
@@ -484,6 +487,7 @@ class SettingsManager(
         state.hrTrendWindowSeconds = prefs.getInt(PREF_HR_TREND_WINDOW_SECONDS, DEFAULT_HR_TREND_WINDOW_SECONDS)
         state.hrTrendThreshold = prefs.getFloat(PREF_HR_TREND_THRESHOLD, DEFAULT_HR_TREND_THRESHOLD.toFloat()).toDouble()
         state.hrSettlingTimeSeconds = prefs.getInt(PREF_HR_SETTLING_TIME_SECONDS, DEFAULT_HR_SETTLING_TIME_SECONDS)
+        state.hrOutOfRangeHoldSeconds = prefs.getInt(PREF_HR_OUT_OF_RANGE_HOLD_SECONDS, DEFAULT_HR_OUT_OF_RANGE_HOLD_SECONDS)
         state.hrMinTimeBetweenAdjSeconds = prefs.getInt(PREF_HR_MIN_TIME_BETWEEN_ADJ_SECONDS, DEFAULT_HR_MIN_TIME_BETWEEN_ADJ_SECONDS)
         state.hrSpeedAdjustmentKph = prefs.getFloat(PREF_HR_SPEED_ADJUSTMENT_KPH, DEFAULT_HR_SPEED_ADJUSTMENT_KPH.toFloat()).toDouble()
         state.hrSpeedUrgentAdjustmentKph = prefs.getFloat(PREF_HR_SPEED_URGENT_ADJUSTMENT_KPH, DEFAULT_HR_SPEED_URGENT_ADJUSTMENT_KPH.toFloat()).toDouble()
@@ -2210,7 +2214,7 @@ class SettingsManager(
         // Helper to create a two-column row
         fun createDualRow(
             hrLabel: String, hrSpinner: TouchSpinner,
-            powerLabel: String, powerSpinner: TouchSpinner
+            powerLabel: String, powerSpinner: TouchSpinner?
         ): LinearLayout {
             return LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2228,13 +2232,15 @@ class SettingsManager(
                 hrColumn.addView(createCompactRow(hrLabel, hrSpinner))
                 addView(hrColumn)
 
-                // Power column
+                // Power column (empty when this setting is HR-only)
                 val powerColumn = LinearLayout(service).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setPadding(rowSpacing / 2, 0, 0, 0)
                 }
-                powerColumn.addView(createCompactRow(powerLabel, powerSpinner))
+                if (powerSpinner != null) {
+                    powerColumn.addView(createCompactRow(powerLabel, powerSpinner))
+                }
                 addView(powerColumn)
             }
         }
@@ -2317,6 +2323,18 @@ class SettingsManager(
         content.addView(createDualRow(
             service.getString(R.string.settings_settling_time), spinnerHrSettlingTime!!,
             service.getString(R.string.settings_settling_time), spinnerPowerSettlingTime!!
+        ))
+
+        // 3b. HR out-of-range hold (HR column only; 0 = adjust immediately)
+        spinnerHrOutOfRangeHold = TouchSpinner(service).apply {
+            minValue = 0.0; maxValue = 60.0; step = 1.0
+            format = TouchSpinner.Format.INTEGER
+            suffix = service.getString(R.string.unit_seconds)
+            value = state.hrOutOfRangeHoldSeconds.toDouble()
+        }
+        content.addView(createDualRow(
+            service.getString(R.string.settings_out_of_range_hold), spinnerHrOutOfRangeHold!!,
+            "", null
         ))
 
         // 4. Adjustment Cooldown
@@ -3129,6 +3147,7 @@ class SettingsManager(
         spinnerHrTrendWindow?.let { state.hrTrendWindowSeconds = it.value.toInt() }
         spinnerHrTrendThreshold?.let { state.hrTrendThreshold = it.value }
         spinnerHrSettlingTime?.let { state.hrSettlingTimeSeconds = it.value.toInt() }
+        spinnerHrOutOfRangeHold?.let { state.hrOutOfRangeHoldSeconds = it.value.toInt() }
         spinnerHrAdjCooldown?.let { state.hrMinTimeBetweenAdjSeconds = it.value.toInt() }
         state.hrSpeedAdjustmentKph = savedSpeedKph(spinnerHrSpeedAdj, state.hrSpeedAdjustmentKph)
         state.hrSpeedUrgentAdjustmentKph = savedSpeedKph(spinnerHrSpeedUrgentAdj, state.hrSpeedUrgentAdjustmentKph)
@@ -3233,6 +3252,7 @@ class SettingsManager(
             putInt(PREF_HR_TREND_WINDOW_SECONDS, state.hrTrendWindowSeconds)
             putFloat(PREF_HR_TREND_THRESHOLD, state.hrTrendThreshold.toFloat())
             putInt(PREF_HR_SETTLING_TIME_SECONDS, state.hrSettlingTimeSeconds)
+            putInt(PREF_HR_OUT_OF_RANGE_HOLD_SECONDS, state.hrOutOfRangeHoldSeconds)
             putInt(PREF_HR_MIN_TIME_BETWEEN_ADJ_SECONDS, state.hrMinTimeBetweenAdjSeconds)
             putFloat(PREF_HR_SPEED_ADJUSTMENT_KPH, state.hrSpeedAdjustmentKph.toFloat())
             putFloat(PREF_HR_SPEED_URGENT_ADJUSTMENT_KPH, state.hrSpeedUrgentAdjustmentKph.toFloat())
@@ -3365,6 +3385,7 @@ class SettingsManager(
         spinnerHrTrendWindow = null
         spinnerHrTrendThreshold = null
         spinnerHrSettlingTime = null
+        spinnerHrOutOfRangeHold = null
         spinnerHrAdjCooldown = null
         spinnerHrSpeedAdj = null
         spinnerHrSpeedUrgentAdj = null

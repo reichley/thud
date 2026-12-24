@@ -227,6 +227,7 @@ class ServiceStateHolder {
     @Volatile var hrTrendWindowSeconds = 30
     @Volatile var hrTrendThreshold = 2.0
     @Volatile var hrSettlingTimeSeconds = 30
+    @Volatile var hrOutOfRangeHoldSeconds = 10
     @Volatile var hrMinTimeBetweenAdjSeconds = 10
     @Volatile var hrSpeedAdjustmentKph = 0.2
     @Volatile var hrSpeedUrgentAdjustmentKph = 0.5

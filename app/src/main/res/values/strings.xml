@@ -76,6 +76,7 @@
     <string name="settings_trend_window">Trend Window</string>
     <string name="settings_trend_threshold">Trend Threshold</string>
     <string name="settings_settling_time">Settling Time</string>
+    <string name="settings_out_of_range_hold">Out-of-Range Hold</string>
     <string name="settings_adj_cooldown">Adj Cooldown</string>
     <string name="settings_speed_adj">Speed Adj</string>
     <string name="settings_speed_urgent">Speed Urgent</string>
@@ -139,6 +140,10 @@
     <string name="label_average_hr">AVERAGE</string>
     <string name="label_connecting">Connecting…</string>
     <string name="label_tss">TSS</string>
+    <string name="hud_volume_up">VOL +</string>
+    <string name="hud_volume_down">VOL -</string>
+    <string name="hud_volume_up_content_description">Raise media volume</string>
+    <string name="hud_volume_down_content_description">Lower media volume</string>
     <string name="default_tss">--</string>
     <string name="label_dfa">DFA a1</string>
     <string name="default_dfa">--</string>
