@@ -1,0 +1,241 @@
+package io.github.avikulin.thud.service
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import io.github.avikulin.thud.data.entity.Course
+import io.github.avikulin.thud.data.repository.CourseRepository
+import io.github.avikulin.thud.util.CourseGeometry
+import io.github.avikulin.thud.util.CourseInclineEngine
+import io.github.avikulin.thud.util.CoursePointCodec
+import io.github.avikulin.thud.util.GpxParser
+
+/**
+ * Live Course Mode state: loaded track, progress along the route, Auto-Incline,
+ * and Grade Scale. Incline commands go through [setTreadmillIncline]; this
+ * manager never sends speed.
+ */
+class CourseModeManager(
+    context: Context,
+    private val state: ServiceStateHolder,
+    private val repository: CourseRepository,
+    private val setTreadmillIncline: (Double) -> Boolean,
+    private val getDistanceMeters: () -> Double
+) {
+    companion object {
+        private const val TAG = "CourseModeManager"
+        const val SLOT_METRICS = "metrics"
+        const val SLOT_COURSE = "course"
+        val GRADE_SCALES = intArrayOf(50, 75, 100)
+    }
+
+    data class Snapshot(
+        val courseId: Long?,
+        val courseName: String?,
+        val track: CourseGeometry.CourseTrack?,
+        val distanceM: Double,
+        val sample: CourseGeometry.Sample?,
+        val currentGradePercent: Double,
+        val upcomingGradePercent: Double,
+        val remainingM: Double,
+        val elevationGainM: Double,
+        val autoIncline: Boolean,
+        val gradeScalePercent: Int,
+        val commandedIncline: Double?,
+        val topoEnabled: Boolean
+    )
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val inclineEngine = CourseInclineEngine()
+
+    @Volatile var slotMode: String = prefs.getString(SettingsManager.PREF_COURSE_SLOT_MODE, SLOT_METRICS)
+        ?: SLOT_METRICS
+        private set
+
+    @Volatile var autoIncline: Boolean = prefs.getBoolean(SettingsManager.PREF_COURSE_AUTO_INCLINE, false)
+        private set
+
+    @Volatile var gradeScalePercent: Int = normalizeScale(
+        prefs.getInt(SettingsManager.PREF_COURSE_GRADE_SCALE, 100)
+    )
+        private set
+
+    @Volatile var selectedCourseId: Long? = prefs.getLong(SettingsManager.PREF_COURSE_SELECTED_ID, -1L)
+        .takeIf { it > 0L }
+        private set
+
+    @Volatile var topoEnabled: Boolean = prefs.getBoolean(SettingsManager.PREF_COURSE_TOPO_ENABLED, true)
+        private set
+
+    @Volatile var loadedCourse: Course? = null
+        private set
+
+    @Volatile var track: CourseGeometry.CourseTrack? = null
+        private set
+
+    var onStateChanged: (() -> Unit)? = null
+
+    init {
+        inclineEngine.gradeScalePercent = gradeScalePercent
+    }
+
+    fun isCourseSlot(): Boolean = slotMode == SLOT_COURSE
+
+    fun ownsIncline(): Boolean = autoIncline && track != null && !(track?.isEmpty ?: true)
+
+    fun setSlotMode(mode: String) {
+        slotMode = if (mode == SLOT_COURSE) SLOT_COURSE else SLOT_METRICS
+        prefs.edit().putString(SettingsManager.PREF_COURSE_SLOT_MODE, slotMode).apply()
+        onStateChanged?.invoke()
+    }
+
+    fun toggleSlotMode() {
+        setSlotMode(if (isCourseSlot()) SLOT_METRICS else SLOT_COURSE)
+    }
+
+    fun setAutoIncline(enabled: Boolean) {
+        autoIncline = enabled
+        prefs.edit().putBoolean(SettingsManager.PREF_COURSE_AUTO_INCLINE, enabled).apply()
+        if (enabled) {
+            inclineEngine.reset()
+            tick(forceIncline = true)
+        }
+        onStateChanged?.invoke()
+    }
+
+    fun setTopoEnabled(enabled: Boolean) {
+        topoEnabled = enabled
+        prefs.edit().putBoolean(SettingsManager.PREF_COURSE_TOPO_ENABLED, enabled).apply()
+        onStateChanged?.invoke()
+    }
+
+    fun setGradeScale(percent: Int) {
+        gradeScalePercent = normalizeScale(percent)
+        inclineEngine.gradeScalePercent = gradeScalePercent
+        prefs.edit().putInt(SettingsManager.PREF_COURSE_GRADE_SCALE, gradeScalePercent).apply()
+        if (autoIncline) {
+            inclineEngine.reset()
+            tick(forceIncline = true)
+        }
+        onStateChanged?.invoke()
+    }
+
+    suspend fun restoreSelectedCourse() {
+        val id = selectedCourseId ?: return
+        val course = repository.getCourse(id) ?: run {
+            selectedCourseId = null
+            prefs.edit().remove(SettingsManager.PREF_COURSE_SELECTED_ID).apply()
+            return
+        }
+        applyCourse(course)
+    }
+
+    suspend fun selectCourse(id: Long) {
+        val course = repository.getCourse(id) ?: return
+        repository.markUsed(id)
+        selectedCourseId = id
+        prefs.edit().putLong(SettingsManager.PREF_COURSE_SELECTED_ID, id).apply()
+        applyCourse(course)
+        setSlotMode(SLOT_COURSE)
+        if (autoIncline) {
+            inclineEngine.reset()
+            tick(forceIncline = true)
+        }
+    }
+
+    suspend fun importAndSelectGpx(gpxXml: String, fallbackName: String): Course {
+        val course = repository.importGpx(gpxXml, fallbackName, Course.SOURCE_GPX)
+        selectCourse(course.id)
+        return course
+    }
+
+    suspend fun importAndSelectGarmin(
+        garminCourseId: Long,
+        name: String,
+        gpxXml: String?,
+        points: List<GpxParser.RawPoint>
+    ): Course {
+        val course = if (!gpxXml.isNullOrBlank()) {
+            repository.importGpx(gpxXml, name, Course.SOURCE_GARMIN, garminCourseId)
+        } else {
+            repository.importPoints(name, points, Course.SOURCE_GARMIN, garminCourseId)
+        }
+        selectCourse(course.id)
+        return course
+    }
+
+    suspend fun listSavedCourses(): List<Course> = repository.listCourses()
+
+    fun snapshot(): Snapshot {
+        val currentTrack = track
+        val distance = currentDistanceOnCourse()
+        val sample = currentTrack?.let { CourseGeometry.interpolate(it, distance) }
+        val grade = currentTrack?.let { CourseGeometry.gradeAt(it, distance) } ?: 0.0
+        val upcoming = currentTrack?.let { CourseGeometry.upcomingGrade(it, distance) } ?: 0.0
+        val remaining = currentTrack?.let { CourseGeometry.remainingDistanceM(it, distance) } ?: 0.0
+        return Snapshot(
+            courseId = loadedCourse?.id,
+            courseName = loadedCourse?.name,
+            track = currentTrack,
+            distanceM = distance,
+            sample = sample,
+            currentGradePercent = grade,
+            upcomingGradePercent = upcoming,
+            remainingM = remaining,
+            elevationGainM = currentTrack?.elevationGainM ?: 0.0,
+            autoIncline = autoIncline,
+            gradeScalePercent = gradeScalePercent,
+            commandedIncline = inclineEngine.lastCommandedIncline,
+            topoEnabled = topoEnabled
+        )
+    }
+
+    /**
+     * Advance course progress from live run distance and optionally command incline.
+     * Safe to call from the telemetry thread; incline commands hop through TelemetryManager.
+     */
+    fun tick(forceIncline: Boolean = false) {
+        val currentTrack = track ?: return
+        if (currentTrack.isEmpty) return
+        inclineEngine.minInclinePercent = state.minInclinePercent
+        inclineEngine.maxInclinePercent = state.maxInclinePercent
+        inclineEngine.gradeScalePercent = gradeScalePercent
+
+        if (!autoIncline) return
+        val distance = currentDistanceOnCourse()
+        val grade = CourseGeometry.gradeAt(currentTrack, distance)
+        val command = inclineEngine.nextCommand(
+            rawGradePercent = grade,
+            nowMs = System.currentTimeMillis(),
+            distanceM = distance,
+            force = forceIncline
+        ) ?: return
+        Log.d(TAG, "Auto-incline ${"%.1f".format(command)}% at ${"%.0f".format(distance)} m (grade ${"%.1f".format(grade)}%)")
+        setTreadmillIncline(command)
+        onStateChanged?.invoke()
+    }
+
+    fun onRunReset() {
+        inclineEngine.reset()
+        onStateChanged?.invoke()
+    }
+
+    private fun applyCourse(course: Course) {
+        loadedCourse = course
+        val points = CoursePointCodec.decode(course.pointsJson)
+        track = CourseGeometry.buildTrack(points, course.name)
+        inclineEngine.reset()
+        onStateChanged?.invoke()
+    }
+
+    private fun currentDistanceOnCourse(): Double {
+        val total = track?.totalDistanceM ?: return 0.0
+        return getDistanceMeters().coerceIn(0.0, total)
+    }
+
+    private fun normalizeScale(percent: Int): Int {
+        return if (percent in GRADE_SCALES) percent else 100
+    }
+}

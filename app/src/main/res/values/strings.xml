@@ -575,4 +575,32 @@
     <string name="delete_user_pin_label">Enter PIN:</string>
     <string name="delete_user_confirm_button">Delete User</string>
     <string name="toast_username_doesnt_match">Username doesn\'t match</string>
+
+    <!-- GPX Course Mode -->
+    <string name="course_toggle_metrics">MET</string>
+    <string name="course_toggle_course">CRS</string>
+    <string name="course_panel_empty_title">No course loaded</string>
+    <string name="course_no_route">Import a GPX course to see the route</string>
+    <string name="course_no_elevation">Elevation profile appears after import</string>
+    <string name="course_stats_line">Grade %1$.1f%%  ·  Next %2$.1f%%  ·  Left %3$s  ·  Gain %4$s</string>
+    <string name="course_btn_pick">Course</string>
+    <string name="course_btn_change">Change</string>
+    <string name="course_btn_auto_incline_on">Auto-Incline On</string>
+    <string name="course_btn_auto_incline_off">Auto-Incline Off</string>
+    <string name="course_btn_grade_scale">Scale %1$d%%</string>
+    <string name="course_btn_topo_on">Topo On</string>
+    <string name="course_btn_topo_off">Topo Off</string>
+    <string name="course_topo_attribution">© OpenTopoMap / USGS</string>
+    <string name="course_picker_title">Courses</string>
+    <string name="course_picker_loading">Loading saved courses…</string>
+    <string name="course_picker_saved">Saved courses</string>
+    <string name="course_picker_empty">No saved courses yet. Import a GPX file or a Garmin Connect course.</string>
+    <string name="course_picker_garmin_loading">Loading Garmin Connect courses…</string>
+    <string name="course_picker_garmin">Garmin Connect courses</string>
+    <string name="course_picker_garmin_empty">No Garmin Connect courses found.</string>
+    <string name="course_picker_garmin_importing">Importing %1$s…</string>
+    <string name="course_btn_import_gpx">Import GPX</string>
+    <string name="course_btn_import_garmin">Garmin</string>
+    <string name="course_import_failed">Could not import course: %1$s</string>
+    <string name="course_import_ok">Loaded course %1$s</string>
 </resources>

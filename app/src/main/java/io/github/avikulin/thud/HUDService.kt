@@ -28,6 +28,7 @@ import androidx.core.content.edit
 import io.github.avikulin.thud.data.db.TreadmillHudDatabase
 import io.github.avikulin.thud.data.entity.Workout
 import io.github.avikulin.thud.data.model.WorkoutDataPoint
+import io.github.avikulin.thud.data.repository.CourseRepository
 import io.github.avikulin.thud.data.repository.WorkoutRepository
 import io.github.avikulin.thud.domain.engine.ExecutionStep
 import io.github.avikulin.thud.domain.engine.MetricDataPoint
@@ -35,6 +36,8 @@ import io.github.avikulin.thud.domain.engine.WorkoutExecutionState
 import io.github.avikulin.thud.domain.engine.WorkoutEvent
 import io.github.avikulin.thud.service.BluetoothSensorDialogManager
 import io.github.avikulin.thud.service.ChartManager
+import io.github.avikulin.thud.service.CourseModeManager
+import io.github.avikulin.thud.service.CoursePickerDialogManager
 import io.github.avikulin.thud.service.HUDDisplayManager
 import io.github.avikulin.thud.service.HrSensorManager
 import io.github.avikulin.thud.service.OverlayHelper
@@ -69,6 +72,8 @@ import io.github.avikulin.thud.service.PersistedRunType
 import io.github.avikulin.thud.service.PersistedRunState
 import io.github.avikulin.thud.ui.editor.WorkoutEditorActivityNew
 import io.github.avikulin.thud.service.garmin.GarminConnectUploader
+import io.github.avikulin.thud.service.garmin.GarminCourseClient
+import io.github.avikulin.thud.ui.CourseImportActivity
 import io.github.avikulin.thud.util.FileExportHelper
 import io.github.avikulin.thud.util.FitFileExporter
 import java.io.File
@@ -227,6 +232,8 @@ class HUDService : Service(),
     private lateinit var settingsManager: SettingsManager
     private lateinit var hudDisplayManager: HUDDisplayManager
     private lateinit var chartManager: ChartManager
+    private lateinit var courseModeManager: CourseModeManager
+    private lateinit var coursePickerDialogManager: CoursePickerDialogManager
     private lateinit var workoutPanelManager: WorkoutPanelManager
     private lateinit var popupManager: PopupManager
     private lateinit var hrSensorManager: HrSensorManager
@@ -423,6 +430,52 @@ class HUDService : Service(),
         hudDisplayManager.getWorkoutElapsedSeconds = { workoutRecorder.workoutElapsedSeconds }
 
         chartManager = ChartManager(this, windowManager, state, workoutRecorder)
+
+        val courseDatabase = TreadmillHudDatabase.getActiveInstance(applicationContext)
+        val courseRepository = CourseRepository(courseDatabase.courseDao())
+        courseModeManager = CourseModeManager(
+            context = this,
+            state = state,
+            repository = courseRepository,
+            setTreadmillIncline = { percent ->
+                serviceScope.launch(Dispatchers.IO) {
+                    telemetryManager.setTreadmillIncline(percent)
+                }
+                true
+            },
+            getDistanceMeters = { workoutRecorder.calculatedDistanceKm * 1000.0 }
+        )
+        chartManager.attachCourseMode(courseModeManager)
+        coursePickerDialogManager = CoursePickerDialogManager(
+            this, windowManager, state, serviceScope, courseModeManager,
+            GarminCourseClient(garminUploader)
+        )
+        chartManager.onPickCourse = { coursePickerDialogManager.show() }
+        CourseImportActivity.onGpxPicked = { xml, displayName ->
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val course = courseModeManager.importAndSelectGpx(xml, displayName)
+                    mainHandler.post {
+                        Toast.makeText(
+                            this@HUDService,
+                            getString(R.string.course_import_ok, course.name),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } catch (e: Exception) {
+                    mainHandler.post {
+                        Toast.makeText(
+                            this@HUDService,
+                            getString(R.string.course_import_failed, e.message ?: "GPX"),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+        serviceScope.launch(Dispatchers.IO) {
+            courseModeManager.restoreSelectedCourse()
+        }
 
         workoutPanelManager = WorkoutPanelManager(this, windowManager, state)
         workoutPanelManager.listener = this
@@ -703,6 +756,7 @@ class HUDService : Service(),
         // Clear and start fresh
         workoutRecorder.clearData()
         chartManager.clearData()
+        courseModeManager.onRunReset()
         // DFA calculators are NOT reset here — preserve pre-workout buffer so the
         // resting DFA value carries into the run without a 2-minute gap
         workoutRecorder.startRecording()
@@ -755,6 +809,7 @@ class HUDService : Service(),
         workoutRecorder.clearData()
         chartManager.clearData()
         chartManager.clearPlannedSegments()
+        courseModeManager.onRunReset()
         hudDisplayManager.updateTrainingMetrics(0.0)  // Reset TSS display
         hudDisplayManager.updateDistance(0.0)  // Reset distance display
         hudDisplayManager.updateClimb(0.0)  // Reset climb display
@@ -1348,6 +1403,7 @@ class HUDService : Service(),
         // Close any open popups and dialogs first
         popupManager.closeAllPopups()
         settingsManager.removeDialog()
+        coursePickerDialogManager.dismiss()
         hrSensorManager.removeDialog()
         strydManager.removeDialog()
         strydManager.removeMetricSelector()
@@ -1483,6 +1539,7 @@ class HUDService : Service(),
         if (state.isHudVisible.get()) hideHud()
         if (chartManager.isVisible) chartManager.hideChart()
         if (workoutPanelManager.isVisible) workoutPanelManager.hidePanel()
+        coursePickerDialogManager.dismiss()
     }
 
     private fun restorePanelState() {
@@ -2558,6 +2615,11 @@ class HUDService : Service(),
 
         // Update engine with calculated distance (from adjusted speed, not raw treadmill)
         workoutEngineManager.onDistanceUpdate(workoutRecorder.calculatedDistanceKm)
+
+        courseModeManager.tick()
+        if (chartManager.isVisible) {
+            chartManager.refreshCoursePanel()
+        }
     }
 
     override fun onWorkoutStateChanged(workoutState: WorkoutState, previousState: WorkoutState) {
@@ -3214,6 +3276,10 @@ class HUDService : Service(),
     }
 
     override fun onSetTreadmillIncline(percent: Double) {
+        if (courseModeManager.ownsIncline()) {
+            Log.d(TAG, "Workout incline $percent% skipped — Course Mode Auto-Incline owns the motor")
+            return
+        }
         telemetryManager.setTreadmillIncline(percent)
     }
 
@@ -3658,6 +3724,10 @@ class HUDService : Service(),
             Log.e(TAG, "FTMS: REJECTED invalid incline $inclinePercent% (valid range: ${state.minInclinePercent}-${state.maxInclinePercent})")
             return
         }
+        if (courseModeManager.ownsIncline()) {
+            Log.d(TAG, "FTMS incline $inclinePercent% skipped — Course Mode Auto-Incline owns the motor")
+            return
+        }
         Log.d(TAG, "FTMS: Set incline to $inclinePercent%")
         telemetryManager.setTreadmillIncline(inclinePercent)
     }
@@ -3684,6 +3754,11 @@ class HUDService : Service(),
     }
 
     override fun onSimulationParameters(gradePercent: Double, windSpeedMps: Double, crr: Double, cw: Double) {
+        if (courseModeManager.ownsIncline()) {
+            Log.d(TAG, "DirCon grade $gradePercent% skipped — Course Mode Auto-Incline owns the motor")
+            return
+        }
+
         // Zwift sends virtual terrain grade - use it to control treadmill incline!
         Log.d(TAG, "DirCon: Simulation params - grade=$gradePercent%, wind=$windSpeedMps m/s")
 
@@ -3904,6 +3979,8 @@ class HUDService : Service(),
         remoteControlManager.cleanup()
         screenshotManager.cleanup()
         workoutPanelManager.cleanup()
+        coursePickerDialogManager.dismiss()
+        CourseImportActivity.onGpxPicked = null
         chartManager.cleanup()
         popupManager.cleanup()
         settingsManager.removeDialog()
