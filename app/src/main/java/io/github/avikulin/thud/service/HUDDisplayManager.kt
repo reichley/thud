@@ -112,9 +112,12 @@ class HUDDisplayManager(
 
     // Cached colors — initialized in showHud() to avoid repeated ContextCompat.getColor lookups
     private var colorTextPrimary = 0
+    private var colorTextLabel = 0
     private var colorTextLabelDim = 0
-    private var colorBoxInteractive = 0
     private var colorHrZone3 = 0
+    private var colorHrLine = 0
+    private var colorPowerLine = 0
+    private var colorVeLine = 0
     private var colorToggleOnTint = 0
     private var colorToggleOffTint = 0
     private var colorRemoteNoPermissionTint = 0
@@ -167,16 +170,18 @@ class HUDDisplayManager(
         mainHandler.post {
             val layoutInflater = service.getSystemService(Context.LAYOUT_INFLATER_SERVICE) as LayoutInflater
             val resources = service.resources
-            val hudWidthFraction = resources.getFloat(R.dimen.hud_width_fraction)
             val hudHeightFraction = resources.getFloat(R.dimen.hud_height_fraction)
+            val edgeMargin = resources.getDimensionPixelSize(R.dimen.overlay_edge_margin)
 
             topView = layoutInflater.inflate(R.layout.hud_top, null)
-            val hudWidth = OverlayHelper.calculateWidth(state.screenWidth, hudWidthFraction)
+            val hudWidth = (state.screenWidth - 2 * edgeMargin).coerceAtLeast(0)
             val hudHeight = OverlayHelper.calculateHeight(state.screenHeight, hudHeightFraction)
             val hudParams = OverlayHelper.createOverlayParams(
                 width = hudWidth,
                 height = hudHeight,
-                gravity = Gravity.TOP or Gravity.START
+                gravity = Gravity.TOP or Gravity.START,
+                x = edgeMargin,
+                y = edgeMargin
             )
 
             // Initialize text views before the overlay is shown, so the first frame
@@ -221,9 +226,13 @@ class HUDDisplayManager(
 
             // Cache colors to avoid repeated ContextCompat.getColor lookups in update methods
             colorTextPrimary = ContextCompat.getColor(service, R.color.text_primary)
+            colorTextLabel = ContextCompat.getColor(service, R.color.text_label)
             colorTextLabelDim = ContextCompat.getColor(service, R.color.text_label_dim)
-            colorBoxInteractive = ContextCompat.getColor(service, R.color.box_interactive)
             colorHrZone3 = ContextCompat.getColor(service, R.color.hr_zone_3)
+            colorHrLine = ContextCompat.getColor(service, R.color.chart_hr_line)
+            colorPowerLine = ContextCompat.getColor(service, R.color.chart_power_line)
+            colorVeLine = ContextCompat.getColor(service, R.color.chart_ve)
+            applyDefaultTileBackgrounds()
             colorToggleOnTint = ContextCompat.getColor(service, R.color.toggle_button_on_tint)
             colorToggleOffTint = ContextCompat.getColor(service, R.color.toggle_button_off_tint)
             colorRemoteNoPermissionTint = ContextCompat.getColor(service, R.color.remote_no_permission_tint)
@@ -324,6 +333,18 @@ class HUDDisplayManager(
         }
     }
 
+    /** Apply the default glass tile background to every metric box. */
+    private fun applyDefaultTileBackgrounds() {
+        val root = topView as? android.view.ViewGroup ?: return
+        val row = root.getChildAt(0) as? android.view.ViewGroup ?: return
+        for (i in 0 until row.childCount) {
+            val child = row.getChildAt(i)
+            if (child.id != R.id.serviceButtonsBox) {
+                HudGlassTiles.apply(child)
+            }
+        }
+    }
+
     /**
      * Refresh all HUD display values with current state.
      */
@@ -338,6 +359,7 @@ class HUDDisplayManager(
         tvRawSpeed?.text = formatRawSpeed(state.currentSpeedKph)
         tvIncline?.text = "${fmtOneDecimal(state.currentInclinePercent)}%"
         tvHeartRate?.text = if (state.currentHeartRateBpm > 0) state.currentHeartRateBpm.toInt().toString() else "--"
+        tvHeartRate?.setTextColor(if (state.currentHeartRateBpm > 0) colorHrLine else colorTextPrimary)
 
         val distance = getCalculatedDistance?.invoke() ?: 0.0
         val elevation = getCalculatedElevation?.invoke() ?: 0.0
@@ -397,8 +419,12 @@ class HUDDisplayManager(
         }
         tvPace?.text = displayText
 
-        // Update paceBox background: green when idle (ready to start), normal otherwise
-        paceBox?.setBackgroundColor(if (isIdle) colorHrZone3 else colorBoxInteractive)
+        // Idle uses a stronger green glass tint so the play tile still reads as ready to start.
+        if (isIdle) {
+            HudGlassTiles.apply(paceBox, colorHrZone3, HudGlassTiles.STRONG_TINT_STRENGTH)
+        } else {
+            HudGlassTiles.apply(paceBox)
+        }
     }
 
     /**
@@ -420,6 +446,7 @@ class HUDDisplayManager(
         lastHeartRateBpm = bpm
         mainHandler.post {
             tvHeartRate?.text = if (bpm > 0) bpm.toInt().toString() else "--"
+            tvHeartRate?.setTextColor(if (bpm > 0) colorHrLine else colorTextPrimary)
             updateHrBoxColor(bpm)
         }
     }
@@ -431,7 +458,7 @@ class HUDDisplayManager(
      */
     fun updateHrSensorStatus(connected: Boolean) {
         mainHandler.post {
-            tvHrLabel?.setTextColor(if (connected) colorTextPrimary else colorTextLabelDim)
+            tvHrLabel?.setTextColor(if (connected) colorTextLabel else colorTextLabelDim)
         }
     }
 
@@ -497,7 +524,7 @@ class HUDDisplayManager(
     private fun updateHrBoxColor(bpm: Double) {
         hrBox?.let { box ->
             val zone = HeartRateZones.getZone(bpm, state.hrZone2Start, state.hrZone3Start, state.hrZone4Start, state.hrZone5Start)
-            box.setBackgroundColor(zoneColors[if (zone == 0) 1 else zone])
+            HudGlassTiles.apply(box, zoneColors[if (zone == 0) 1 else zone])
         }
     }
 
@@ -513,11 +540,10 @@ class HUDDisplayManager(
                 tvFootPodValue?.text = service.getString(R.string.foot_pod_not_connected)
                 tvFootPodLabel?.text = service.getString(R.string.label_foot_pod)
                 tvFootPodUnit?.text = ""
-                // Use zone 1 color for disconnected state
-                footPodBox?.setBackgroundColor(zoneColors[1])
+                HudGlassTiles.apply(footPodBox)
                 tvFootPodLabel?.setTextColor(colorTextLabelDim)
                 tvFootPodValue?.setTextColor(colorTextPrimary)
-                tvFootPodUnit?.setTextColor(colorTextPrimary)
+                tvFootPodUnit?.setTextColor(colorTextLabel)
                 return@post
             }
 
@@ -582,10 +608,10 @@ class HUDDisplayManager(
                 }
                 else -> 1  // Zone 1 for cadence/pace (no zone concept)
             }
-            footPodBox?.setBackgroundColor(zoneColors[bgZone])
-            tvFootPodLabel?.setTextColor(colorTextPrimary)
-            tvFootPodValue?.setTextColor(colorTextPrimary)
-            tvFootPodUnit?.setTextColor(colorTextPrimary)
+            HudGlassTiles.apply(footPodBox, zoneColors[bgZone])
+            tvFootPodLabel?.setTextColor(colorTextLabel)
+            tvFootPodValue?.setTextColor(if (metric == "power") colorPowerLine else colorTextPrimary)
+            tvFootPodUnit?.setTextColor(colorTextLabel)
         }
     }
 
@@ -599,10 +625,10 @@ class HUDDisplayManager(
                 tvBreathingValue?.text = service.getString(R.string.breathing_not_connected)
                 tvBreathingLabel?.text = service.getString(R.string.label_breathing)
                 tvBreathingUnit?.text = ""
-                breathingBox?.setBackgroundColor(zoneColors[1])
+                HudGlassTiles.apply(breathingBox)
                 tvBreathingLabel?.setTextColor(colorTextLabelDim)
                 tvBreathingValue?.setTextColor(colorTextPrimary)
-                tvBreathingUnit?.setTextColor(colorTextPrimary)
+                tvBreathingUnit?.setTextColor(colorTextLabel)
                 return@post
             }
 
@@ -640,10 +666,12 @@ class HUDDisplayManager(
             } else {
                 zoneColors[1]
             }
-            breathingBox?.setBackgroundColor(bgColor)
-            tvBreathingLabel?.setTextColor(colorTextPrimary)
-            tvBreathingValue?.setTextColor(colorTextPrimary)
-            tvBreathingUnit?.setTextColor(colorTextPrimary)
+            HudGlassTiles.apply(breathingBox, bgColor)
+            tvBreathingLabel?.setTextColor(colorTextLabel)
+            tvBreathingValue?.setTextColor(
+                if (metric == TymewearManager.METRIC_MINUTE_VENTILATION) colorVeLine else colorTextPrimary
+            )
+            tvBreathingUnit?.setTextColor(colorTextLabel)
         }
     }
 
@@ -824,11 +852,14 @@ class HUDDisplayManager(
         mainHandler.post {
             if (!isValid) {
                 tvDfaValue?.text = "--"
-                dfaBox?.setBackgroundColor(colorDfaNoData)
+                tvDfaValue?.setTextColor(colorTextPrimary)
+                HudGlassTiles.apply(dfaBox, colorDfaNoData)
                 return@post
             }
+            val dfaColor = dfaGradientColor(alpha1)
             tvDfaValue?.text = String.format(Locale.US, "%.2f", alpha1)
-            dfaBox?.setBackgroundColor(dfaGradientColor(alpha1))
+            tvDfaValue?.setTextColor(dfaColor)
+            HudGlassTiles.apply(dfaBox, dfaColor)
         }
     }
 
@@ -841,7 +872,8 @@ class HUDDisplayManager(
             val minutes = remainingSeconds / 60
             val seconds = remainingSeconds % 60
             tvDfaValue?.text = String.format(Locale.US, "%d:%02d", minutes, seconds)
-            dfaBox?.setBackgroundColor(colorDfaWaiting)
+            tvDfaValue?.setTextColor(colorTextPrimary)
+            HudGlassTiles.apply(dfaBox, colorDfaWaiting)
         }
     }
 
@@ -891,7 +923,7 @@ class HUDDisplayManager(
      */
     fun updateDfaSensorStatus(connected: Boolean) {
         mainHandler.post {
-            tvDfaLabel?.setTextColor(if (connected) colorTextPrimary else colorTextLabelDim)
+            tvDfaLabel?.setTextColor(if (connected) colorTextLabel else colorTextLabelDim)
         }
     }
 }

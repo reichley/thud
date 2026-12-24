@@ -69,10 +69,12 @@ class WorkoutPanelManager(
         val panelWidth = OverlayHelper.calculateWidth(state.screenWidth, panelWidthFraction)
         val panelHeight = OverlayHelper.calculateHeight(state.screenHeight, panelHeightFraction)
         val panelYOffset = OverlayHelper.calculateHeight(state.screenHeight, panelTopOffsetFraction)
+        val edgeMargin = resources.getDimensionPixelSize(R.dimen.overlay_edge_margin)
         val panelParams = OverlayHelper.createOverlayParams(
             width = panelWidth,
             height = panelHeight,
             gravity = Gravity.START or Gravity.TOP,
+            x = edgeMargin,
             y = panelYOffset
         )
 

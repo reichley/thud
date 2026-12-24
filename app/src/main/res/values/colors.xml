@@ -14,11 +14,19 @@
          preserved during DRM wallpaper substitution instead of being blended -->
 
     <!-- Main HUD background (blue-tinted dark gray for DRM visibility) -->
-    <color name="hud_background">#CC2A2A48</color>
+    <color name="hud_background">#D9141923</color>
+    <!-- Transparent so floating HUD tiles sit over YouTube/Chrome. -->
+    <color name="hud_bar_background">#00000000</color>
+
+    <!-- Overlay glass: dark slate, ~80–85% opacity, saturation kept above 25 for DRM. -->
+    <color name="overlay_glass_fill">#D9141923</color>
+    <color name="overlay_glass_fill_muted">#CC12161E</color>
+    <color name="overlay_glass_border">#26FFFFFF</color>
+    <color name="overlay_glass_toggle_on">#33FFFFFF</color>
 
     <!-- Text colors (blue-tinted grays) -->
     <color name="text_primary">#FFFFFF</color>
-    <color name="text_label">#AAAAC8</color>
+    <color name="text_label">#99AAAAC8</color>
     <color name="text_label_dim">#8888A8</color>
     <color name="text_on_zone">#CCFFFFFF</color>
 
@@ -30,7 +38,7 @@
 
     <!-- Close button -->
     <color name="btn_close">#FF6666</color>
-    <color name="service_button_border">#8888A8</color>
+    <color name="service_button_border">#26FFFFFF</color>
 
     <!-- Toggle button states (chart, camera) -->
     <color name="toggle_button_on_background">#44FFFFFF</color>
@@ -55,8 +63,8 @@
 
     <!-- ==================== Workout Chart Colors ==================== -->
 
-    <!-- Chart background (blue-tinted dark gray for DRM visibility) -->
-    <color name="chart_background">#AA2A2A48</color>
+    <!-- Chart background (dark slate glass for DRM visibility) -->
+    <color name="chart_background">#D9141923</color>
     <!-- Grid: opaque blue-tinted gray (saturation 54 > 25, preserved in screenshots) -->
     <!-- Matches appearance of semi-transparent white over typical wallpaper -->
     <color name="chart_grid">#5A5A90</color>
@@ -106,8 +114,8 @@
 
     <!-- ==================== Workout Panel Colors ==================== -->
 
-    <!-- Workout panel background (blue-tinted dark gray for DRM visibility) -->
-    <color name="workout_panel_background">#AA2A2A48</color>
+    <!-- Workout panel background (dark slate glass for DRM visibility) -->
+    <color name="workout_panel_background">#D9141923</color>
     <color name="step_pending">#666688</color>
     <color name="step_active">#00FF00</color>
     <color name="step_completed">#8888A8</color>

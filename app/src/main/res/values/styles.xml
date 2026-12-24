@@ -10,31 +10,30 @@
         <item name="android:orientation">vertical</item>
         <item name="android:padding">@dimen/box_padding</item>
         <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/hud_tile_glass</item>
+        <item name="android:clipToOutline">true</item>
     </style>
 
     <!-- Interactive box (Pace, Incline) - touchable -->
     <style name="HudBox.Interactive">
-        <item name="android:background">@color/box_interactive</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>
 
     <!-- Data box (Time) - display only -->
-    <style name="HudBox.Data">
-        <item name="android:background">@color/box_data</item>
-    </style>
+    <style name="HudBox.Data" />
 
     <!-- Heart Rate box -->
-    <style name="HudBox.HeartRate">
-        <item name="android:background">@color/box_heart_rate</item>
-    </style>
+    <style name="HudBox.HeartRate" />
 
     <!-- Service buttons box -->
     <style name="HudBox.Service">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_weight">0</item>
         <item name="android:orientation">horizontal</item>
-        <item name="android:background">@color/box_service</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:background">@color/hud_bar_background</item>
+        <item name="android:padding">0dp</item>
     </style>
 
     <!-- ==================== Text Styles ==================== -->
@@ -50,6 +49,8 @@
     <style name="HudText.Label">
         <item name="android:textColor">@color/text_label</item>
         <item name="android:textSize">@dimen/text_label</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.08</item>
     </style>
 
     <!-- Label text dimmed -->
@@ -63,12 +64,15 @@
         <item name="android:textSize">@dimen/text_value</item>
         <item name="android:textStyle">bold</item>
         <item name="android:singleLine">true</item>
+        <item name="android:fontFeatureSettings">tnum</item>
     </style>
 
     <!-- Unit text (min/km, grade, etc.) -->
     <style name="HudText.Unit">
         <item name="android:textColor">@color/text_label</item>
         <item name="android:textSize">@dimen/text_unit</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:letterSpacing">0.04</item>
     </style>
 
     <!-- ==================== Button Styles ==================== -->
