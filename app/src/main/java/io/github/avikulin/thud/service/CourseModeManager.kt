@@ -41,7 +41,8 @@ class CourseModeManager(
         val elevationGainM: Double,
         val autoIncline: Boolean,
         val gradeScalePercent: Int,
-        val commandedIncline: Double?
+        val commandedIncline: Double?,
+        val topoEnabled: Boolean
     )
 
     private val prefs: SharedPreferences =
@@ -63,6 +64,9 @@ class CourseModeManager(
 
     @Volatile var selectedCourseId: Long? = prefs.getLong(SettingsManager.PREF_COURSE_SELECTED_ID, -1L)
         .takeIf { it > 0L }
+        private set
+
+    @Volatile var topoEnabled: Boolean = prefs.getBoolean(SettingsManager.PREF_COURSE_TOPO_ENABLED, true)
         private set
 
     @Volatile var loadedCourse: Course? = null
@@ -98,6 +102,12 @@ class CourseModeManager(
             inclineEngine.reset()
             tick(forceIncline = true)
         }
+        onStateChanged?.invoke()
+    }
+
+    fun setTopoEnabled(enabled: Boolean) {
+        topoEnabled = enabled
+        prefs.edit().putBoolean(SettingsManager.PREF_COURSE_TOPO_ENABLED, enabled).apply()
         onStateChanged?.invoke()
     }
 
@@ -177,7 +187,8 @@ class CourseModeManager(
             elevationGainM = currentTrack?.elevationGainM ?: 0.0,
             autoIncline = autoIncline,
             gradeScalePercent = gradeScalePercent,
-            commandedIncline = inclineEngine.lastCommandedIncline
+            commandedIncline = inclineEngine.lastCommandedIncline,
+            topoEnabled = topoEnabled
         )
     }
 

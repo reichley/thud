@@ -24,6 +24,7 @@ class CoursePanelView @JvmOverloads constructor(
     var onPickCourse: (() -> Unit)? = null
     var onToggleAutoIncline: (() -> Unit)? = null
     var onCycleGradeScale: (() -> Unit)? = null
+    var onToggleTopo: (() -> Unit)? = null
 
     private val routeView = CourseRouteView(context)
     private val elevationView = CourseElevationView(context)
@@ -32,6 +33,7 @@ class CoursePanelView @JvmOverloads constructor(
     private val pickButton: android.widget.Button
     private val autoButton: android.widget.Button
     private val scaleButton: android.widget.Button
+    private val topoButton: android.widget.Button
 
     init {
         orientation = VERTICAL
@@ -75,6 +77,10 @@ class CoursePanelView @JvmOverloads constructor(
             context,
             context.getString(R.string.course_btn_grade_scale, 100)
         ) { onCycleGradeScale?.invoke() }
+        topoButton = OverlayHelper.createStyledButton(
+            context,
+            context.getString(R.string.course_btn_topo_on)
+        ) { onToggleTopo?.invoke() }
 
         val btnHeight = resources.getDimensionPixelSize(R.dimen.course_control_button_height)
         val btnMargin = resources.getDimensionPixelSize(R.dimen.course_control_button_margin)
@@ -86,11 +92,13 @@ class CoursePanelView @JvmOverloads constructor(
         addBtn(pickButton)
         addBtn(autoButton)
         addBtn(scaleButton)
+        addBtn(topoButton)
         addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     fun bind(snapshot: CourseModeManager.Snapshot) {
         titleView.text = snapshot.courseName ?: context.getString(R.string.course_panel_empty_title)
+        routeView.setTopoEnabled(snapshot.topoEnabled)
         routeView.setCourse(snapshot.track, snapshot.distanceM)
         elevationView.setCourse(snapshot.track, snapshot.distanceM)
 
@@ -117,5 +125,14 @@ class CoursePanelView @JvmOverloads constructor(
         pickButton.text = snapshot.courseName?.let {
             context.getString(R.string.course_btn_change)
         } ?: context.getString(R.string.course_btn_pick)
+        topoButton.text = if (snapshot.topoEnabled) {
+            context.getString(R.string.course_btn_topo_on)
+        } else {
+            context.getString(R.string.course_btn_topo_off)
+        }
+        topoButton.backgroundTintList = ContextCompat.getColorStateList(
+            context,
+            if (snapshot.topoEnabled) R.color.button_success else R.color.button_secondary
+        )
     }
 }

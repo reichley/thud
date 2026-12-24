@@ -236,6 +236,7 @@
     <dimen name="course_title_text_size">16sp</dimen>
     <dimen name="course_stats_text_size">13sp</dimen>
     <dimen name="course_empty_text_size">14sp</dimen>
+    <dimen name="course_attribution_text_size">9sp</dimen>
     <dimen name="course_control_button_height">40dp</dimen>
     <dimen name="course_control_button_margin">3dp</dimen>
     <dimen name="course_picker_row_padding">12dp</dimen>

@@ -189,7 +189,9 @@
 
     <!-- ==================== Course Mode ==================== -->
     <color name="course_route_remaining">#666688</color>
+    <color name="course_route_remaining_topo">#D0D0E8</color>
     <color name="course_route_completed">#7EEBFF</color>
+    <color name="course_topo_scrim">#992A2A48</color>
     <color name="course_position_dot">#FFCA28</color>
     <color name="course_elevation_remaining">#33555575</color>
     <color name="course_elevation_completed">#665A8A70</color>

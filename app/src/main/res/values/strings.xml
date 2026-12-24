@@ -583,6 +583,9 @@
     <string name="course_btn_auto_incline_on">Auto-Incline On</string>
     <string name="course_btn_auto_incline_off">Auto-Incline Off</string>
     <string name="course_btn_grade_scale">Scale %1$d%%</string>
+    <string name="course_btn_topo_on">Topo On</string>
+    <string name="course_btn_topo_off">Topo Off</string>
+    <string name="course_topo_attribution">© OpenTopoMap / USGS</string>
     <string name="course_picker_title">Courses</string>
     <string name="course_picker_loading">Loading saved courses…</string>
     <string name="course_picker_saved">Saved courses</string>

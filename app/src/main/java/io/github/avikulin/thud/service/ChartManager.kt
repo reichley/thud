@@ -307,6 +307,10 @@ class ChartManager(
                     manager.setGradeScale(next)
                 }
             }
+            created.onToggleTopo = {
+                val manager = courseMode
+                if (manager != null) manager.setTopoEnabled(!manager.topoEnabled)
+            }
             coursePanelView = created
         }
         if (panel.parent != null) {

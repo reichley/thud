@@ -91,6 +91,7 @@ class SettingsManager(
         const val PREF_COURSE_AUTO_INCLINE = "course_auto_incline"
         const val PREF_COURSE_GRADE_SCALE = "course_grade_scale"
         const val PREF_COURSE_SELECTED_ID = "course_selected_id"
+        const val PREF_COURSE_TOPO_ENABLED = "course_topo_enabled"
         const val PREF_THRESHOLD_PACE_KPH = "threshold_pace_kph"
         const val PREF_DEFAULT_INCLINE = "default_incline"
 
