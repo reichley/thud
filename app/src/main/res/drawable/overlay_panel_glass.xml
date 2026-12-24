@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/overlay_glass_fill" />
+    <stroke
+        android:width="@dimen/overlay_panel_border_width"
+        android:color="@color/overlay_glass_border" />
+    <corners android:radius="@dimen/overlay_panel_corner_radius" />
+</shape>

@@ -4,6 +4,6 @@
     <solid android:color="@color/remote_mode1" />
     <stroke
         android:width="@dimen/service_button_border_width"
-        android:color="@color/service_button_border" />
+        android:color="@color/overlay_glass_border" />
     <corners android:radius="@dimen/service_button_corner_radius" />
 </shape>

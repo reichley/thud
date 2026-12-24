@@ -28,7 +28,7 @@ class LiveChartLineColorTest {
         assertTrue(colors.contains("""<color name="hr_zone_1">#9999B8</color>"""))
         assertTrue(colors.contains("""<color name="chart_speed">#FFCA28</color>"""))
         assertTrue(colors.contains("""<color name="chart_ve">#7EEBFF</color>"""))
-        assertTrue(colors.contains("""<color name="chart_background">#AA2A2A48</color>"""))
+        assertTrue(colors.contains("""<color name="chart_background">#D9141923</color>"""))
     }
 
     @Test
@@ -40,7 +40,7 @@ class LiveChartLineColorTest {
         val zone1 = 0x9999B8
         val speed = 0xFFCA28
         val ve = 0x7EEBFF
-        val background = 0x2A2A48
+        val background = 0x141923
 
         assertTrue(luminance(hrLine) > luminance(hrToggle))
         assertTrue(luminance(powerLine) > luminance(powerToggle))

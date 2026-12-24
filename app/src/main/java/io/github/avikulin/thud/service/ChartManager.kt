@@ -116,16 +116,18 @@ class ChartManager(
         loadVisibilityPreferences()
 
         val resources = service.resources
-        val chartWidthFraction = resources.getFloat(R.dimen.chart_width_fraction)
         val chartHeightFraction = resources.getFloat(R.dimen.chart_height_fraction)
-        val totalWidth = OverlayHelper.calculateWidth(state.screenWidth, chartWidthFraction)
+        val edgeMargin = resources.getDimensionPixelSize(R.dimen.overlay_edge_margin)
+        val totalWidth = (state.screenWidth - 2 * edgeMargin).coerceAtLeast(0)
         val chartHeight = OverlayHelper.calculateHeight(state.screenHeight, chartHeightFraction)
         val toggleButtonWidth = resources.getDimensionPixelSize(R.dimen.chart_toggle_button_width)
 
         val chartParams = OverlayHelper.createOverlayParams(
             width = totalWidth,
             height = chartHeight,
-            gravity = Gravity.BOTTOM or Gravity.START
+            gravity = Gravity.BOTTOM or Gravity.START,
+            x = edgeMargin,
+            y = edgeMargin
         )
 
         // Create or re-use container
@@ -160,6 +162,9 @@ class ChartManager(
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = ViewGroup.LayoutParams(totalWidth, chartHeight)
+            background = HudGlassTiles.panelDrawable(context)
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
         }
 
         // Left side: vertical toggle buttons

@@ -76,6 +76,7 @@ class WorkoutPanelView(context: Context) : View(context) {
     private val progressBarHeight = resources.getDimensionPixelSize(R.dimen.progress_bar_height)
     private val progressBarCornerRadius = resources.getDimensionPixelSize(R.dimen.progress_bar_corner_radius).toFloat()
     private val cornerRadius = resources.getDimensionPixelSize(R.dimen.workout_panel_corner_radius).toFloat()
+    private val borderWidth = resources.getDimensionPixelSize(R.dimen.workout_panel_border_width).toFloat()
 
     // ==================== Text Sizes ====================
 
@@ -97,6 +98,7 @@ class WorkoutPanelView(context: Context) : View(context) {
     private val progressBgColor = ContextCompat.getColor(context, R.color.progress_bar_background)
     private val progressFillColor = ContextCompat.getColor(context, R.color.progress_bar_fill)
     private val controlButtonBg = ContextCompat.getColor(context, R.color.control_button_background)
+    private val panelBorderColor = ContextCompat.getColor(context, R.color.overlay_glass_border)
     private val hrWarningColor = ContextCompat.getColor(context, R.color.hr_target_warning)
 
     // ==================== Cached Strings ====================
@@ -126,6 +128,12 @@ class WorkoutPanelView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
 
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = panelBorderColor
+        style = Paint.Style.STROKE
+        strokeWidth = borderWidth
+    }
+
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textPrimary
         textSize = titleTextSize
@@ -146,6 +154,7 @@ class WorkoutPanelView(context: Context) : View(context) {
         color = textLabel
         textSize = stepTimeTextSize
         textAlign = Paint.Align.RIGHT
+        fontFeatureSettings = "tnum"
     }
 
     private val controlButtonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -178,6 +187,7 @@ class WorkoutPanelView(context: Context) : View(context) {
         textSize = countdownTextSize
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
+        fontFeatureSettings = "tnum"
     }
 
     private val loadingSpinnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -325,9 +335,11 @@ class WorkoutPanelView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        // Draw background
-        bgRect.set(0f, 0f, width.toFloat(), height.toFloat())
+        // Draw glass background and hairline border
+        val inset = borderWidth / 2f
+        bgRect.set(inset, inset, width.toFloat() - inset, height.toFloat() - inset)
         canvas.drawRoundRect(bgRect, cornerRadius, cornerRadius, backgroundPaint)
+        canvas.drawRoundRect(bgRect, cornerRadius, cornerRadius, borderPaint)
 
         // Calculate reserved heights for fixed areas
         val buttonHeight = (controlButtonSize * 1.5f).toInt()
@@ -450,7 +462,8 @@ class WorkoutPanelView(context: Context) : View(context) {
         if (!enabled) {
             controlButtonPaint.alpha = 80  // ~30% opacity when disabled
         }
-        canvas.drawRoundRect(buttonRect, 8f, 8f, controlButtonPaint)
+        val pillRadius = buttonHeight / 2f
+        canvas.drawRoundRect(buttonRect, pillRadius, pillRadius, controlButtonPaint)
         controlButtonPaint.alpha = originalAlpha
 
         // Draw button text with reduced alpha when disabled
