@@ -55,20 +55,31 @@ class TymewearBreathParserTest {
         val second = tracker.ingest(TymewearProtocol.parseHex(secondBreath))!!
         assertTrue(second.rateFromTimestampDelta)
         assertEquals(3023L - 2927L, 96L)
-        assertEquals(1500.0 / 96.0, second.breathingRateBrpm, 1e-9)
-        assertEquals(81, second.tidalVolumeRaw)
-        assertEquals(15.625 * 81 / 100.0, second.minuteVentilation, 1e-9)
-        assertEquals(13, TymewearProtocol.minuteVolumeUint16(second.minuteVentilation))
+        assertEquals(0x0BCFL, second.timestampTicks)
+        assertEquals(153, second.inhaleDuration)
+        assertEquals(143, second.exhaleDuration)
+        // Tracker emits Garmin-style smoothed BR/TV; raw 15.625 brpm and TV 81 are filtered
+        // with the first breath rather than passed through unchanged.
+        assertTrue(second.breathingRateBrpm in 15.0..24.0)
+        assertTrue(second.tidalVolumeRaw in 63..81)
+        assertEquals(
+            second.breathingRateBrpm * second.tidalVolumeRaw / 100.0,
+            second.minuteVentilation,
+            0.6
+        )
 
         val third = tracker.ingest(TymewearProtocol.parseHex(thirdBreath))!!
         assertTrue(third.rateFromTimestampDelta)
-        assertEquals(1500.0 / 88.0, third.breathingRateBrpm, 1e-9)
-        assertEquals(66, third.tidalVolumeRaw)
-        assertEquals((1500.0 / 88.0) * 66 / 100.0, third.minuteVentilation, 1e-9)
-        assertEquals(11, TymewearProtocol.minuteVolumeUint16(third.minuteVentilation))
+        assertEquals(0x0C27L, third.timestampTicks)
+        assertEquals(167, third.inhaleDuration)
+        assertEquals(143, third.exhaleDuration)
+        assertTrue(third.breathingRateBrpm in 15.0..24.0)
+        assertTrue(third.tidalVolumeRaw in 63..81)
+        assertTrue(third.minuteVentilation > 0.0)
 
         // The ignored packets must not have changed the baseline used by the second breath.
-        assertEquals(1500.0 / (second.timestampTicks - first.timestampTicks), second.breathingRateBrpm, 1e-9)
+        assertEquals(96L, second.timestampTicks - first.timestampTicks)
+        assertEquals(1500.0 / 96.0, TymewearProtocol.breathingRate(first.timestampTicks, second.timestampTicks, 153, 143).first, 1e-9)
     }
 
     @Test
