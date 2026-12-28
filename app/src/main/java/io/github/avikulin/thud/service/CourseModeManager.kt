@@ -15,13 +15,26 @@ import io.github.avikulin.thud.util.GpxParser
  * and Grade Scale. Incline commands go through [setTreadmillIncline]; this
  * manager never sends speed.
  */
-class CourseModeManager(
-    context: Context,
+class CourseModeManager internal constructor(
+    private val prefs: SharedPreferences,
     private val state: ServiceStateHolder,
     private val repository: CourseRepository,
     private val setTreadmillIncline: (Double) -> Boolean,
     private val getDistanceMeters: () -> Double
 ) {
+    constructor(
+        context: Context,
+        state: ServiceStateHolder,
+        repository: CourseRepository,
+        setTreadmillIncline: (Double) -> Boolean,
+        getDistanceMeters: () -> Double
+    ) : this(
+        prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE),
+        state = state,
+        repository = repository,
+        setTreadmillIncline = setTreadmillIncline,
+        getDistanceMeters = getDistanceMeters
+    )
     companion object {
         private const val TAG = "CourseModeManager"
         const val SLOT_METRICS = "metrics"
@@ -44,9 +57,6 @@ class CourseModeManager(
         val commandedIncline: Double?,
         val topoEnabled: Boolean
     )
-
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
 
     private val inclineEngine = CourseInclineEngine()
 
@@ -196,7 +206,7 @@ class CourseModeManager(
      * Advance course progress from live run distance and optionally command incline.
      * Safe to call from the telemetry thread; incline commands hop through TelemetryManager.
      */
-    fun tick(forceIncline: Boolean = false) {
+    fun tick(forceIncline: Boolean = false, nowMs: Long = System.currentTimeMillis()) {
         val currentTrack = track ?: return
         if (currentTrack.isEmpty) return
         inclineEngine.minInclinePercent = state.minInclinePercent
@@ -204,11 +214,15 @@ class CourseModeManager(
         inclineEngine.gradeScalePercent = gradeScalePercent
 
         if (!autoIncline) return
+        // Incline motor commands require a moving belt. Periodic 1 Hz ticks and
+        // forceIncline (Auto-Incline toggle / grade scale) both wait until speed
+        // is live; the first running tick then applies the current course grade.
+        if (state.currentSpeedKph <= 0.0) return
         val distance = currentDistanceOnCourse()
         val grade = CourseGeometry.gradeAt(currentTrack, distance)
         val command = inclineEngine.nextCommand(
             rawGradePercent = grade,
-            nowMs = System.currentTimeMillis(),
+            nowMs = nowMs,
             distanceM = distance,
             force = forceIncline
         ) ?: return
@@ -226,6 +240,14 @@ class CourseModeManager(
         loadedCourse = course
         val points = CoursePointCodec.decode(course.pointsJson)
         track = CourseGeometry.buildTrack(points, course.name)
+        inclineEngine.reset()
+        onStateChanged?.invoke()
+    }
+
+    /** Attach a processed track without touching the course database. Used by unit tests. */
+    internal fun attachTrack(courseTrack: CourseGeometry.CourseTrack) {
+        loadedCourse = null
+        track = courseTrack
         inclineEngine.reset()
         onStateChanged?.invoke()
     }

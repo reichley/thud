@@ -2,6 +2,7 @@ package io.github.avikulin.thud.util
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CourseInclineEngineTest {
@@ -64,5 +65,78 @@ class CourseInclineEngineTest {
         assertNull(engine.nextCommand(6.0, nowMs = 1_500L, distanceM = 3.0))
         val later = engine.nextCommand(6.0, nowMs = 4_000L, distanceM = 3.0)
         assertEquals(6.0, later!!, 0.0)
+    }
+
+    @Test
+    fun oneHertzTicksOverMultiGradeCourseKeepUpdatingIncline() {
+        val track = multiGradeTrack()
+        val engine = CourseInclineEngine()
+        val commands = mutableListOf<Double>()
+        val speedMps = 10.0 / 3.6
+        var distanceM = 0.0
+        var nowMs = 0L
+        val durationSec = (track.totalDistanceM / speedMps).toInt()
+
+        for (second in 0..durationSec) {
+            val grade = CourseGeometry.gradeAt(track, distanceM)
+            engine.nextCommand(grade, nowMs = nowMs, distanceM = distanceM)?.let { commands.add(it) }
+            distanceM = (distanceM + speedMps).coerceAtMost(track.totalDistanceM)
+            nowMs += 1_000L
+        }
+
+        assertTrue(
+            "expected several incline commands as grade changes, got $commands",
+            commands.size >= 3
+        )
+        assertTrue(
+            "flat start should command near 0%, got ${commands.first()}",
+            commands.first() in -0.5..0.5
+        )
+        assertTrue(
+            "climb should raise incline above the start, commands=$commands",
+            commands.maxOrNull()!! >= 6.0
+        )
+        assertTrue(
+            "descent should drop incline below the climb, commands=$commands",
+            commands.minOrNull()!! <= -2.0
+        )
+        assertTrue(
+            "incline must not stay frozen at the initial command, commands=$commands",
+            commands.distinct().size >= 3
+        )
+    }
+
+    companion object {
+        /**
+         * 0–400 m flat, 400–800 m at +8%, 800–1200 m at −4%.
+         * Sample grades well inside each segment so the 40 m grade span is stable.
+         */
+        fun multiGradeTrack(): CourseGeometry.CourseTrack {
+            val points = mutableListOf<CourseGeometry.TrackPoint>()
+            var distanceM = 0.0
+            while (distanceM <= 1200.0) {
+                val elevationM = when {
+                    distanceM <= 400.0 -> 100.0
+                    distanceM <= 800.0 -> 100.0 + (distanceM - 400.0) * 0.08
+                    else -> 132.0 - (distanceM - 800.0) * 0.04
+                }
+                points.add(
+                    CourseGeometry.TrackPoint(
+                        latitude = 0.0,
+                        longitude = 0.0,
+                        distanceM = distanceM,
+                        rawElevationM = elevationM,
+                        smoothedElevationM = elevationM
+                    )
+                )
+                distanceM += 20.0
+            }
+            return CourseGeometry.CourseTrack(
+                name = "multi-grade",
+                points = points,
+                totalDistanceM = 1200.0,
+                elevationGainM = 32.0
+            )
+        }
     }
 }
