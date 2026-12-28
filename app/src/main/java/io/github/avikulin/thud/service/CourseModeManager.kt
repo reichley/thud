@@ -282,7 +282,9 @@ class CourseModeManager internal constructor(
 
     private fun currentDistanceOnCourse(): Double {
         val total = track?.totalDistanceM ?: return 0.0
-        return (getDistanceMeters() + courseDistanceOffsetM).coerceIn(0.0, total)
+        // Wrap past each finish so a continuing run/workout loops the course.
+        // Recorded run / FIT distance is read-only here and is never rewritten.
+        return CourseGeometry.wrapDistanceM(getDistanceMeters() + courseDistanceOffsetM, total)
     }
 
     private fun normalizeScale(percent: Int): Int {
