@@ -15,13 +15,27 @@ import io.github.avikulin.thud.util.GpxParser
  * and Grade Scale. Incline commands go through [setTreadmillIncline]; this
  * manager never sends speed.
  */
-class CourseModeManager(
-    context: Context,
+class CourseModeManager internal constructor(
+    private val prefs: SharedPreferences,
     private val state: ServiceStateHolder,
     private val repository: CourseRepository,
     private val setTreadmillIncline: (Double) -> Boolean,
     private val getDistanceMeters: () -> Double
 ) {
+    constructor(
+        context: Context,
+        state: ServiceStateHolder,
+        repository: CourseRepository,
+        setTreadmillIncline: (Double) -> Boolean,
+        getDistanceMeters: () -> Double
+    ) : this(
+        prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE),
+        state = state,
+        repository = repository,
+        setTreadmillIncline = setTreadmillIncline,
+        getDistanceMeters = getDistanceMeters
+    )
+
     companion object {
         private const val TAG = "CourseModeManager"
         const val SLOT_METRICS = "metrics"
@@ -44,9 +58,6 @@ class CourseModeManager(
         val commandedIncline: Double?,
         val topoEnabled: Boolean
     )
-
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
 
     private val inclineEngine = CourseInclineEngine()
 
@@ -73,6 +84,14 @@ class CourseModeManager(
         private set
 
     @Volatile var track: CourseGeometry.CourseTrack? = null
+        private set
+
+    /**
+     * Virtual shift so the runner can drop in anywhere on the course.
+     * Course position is recorded run distance plus this offset. FIT / HUD
+     * run distance itself is never rewritten.
+     */
+    @Volatile var courseDistanceOffsetM: Double = 0.0
         private set
 
     var onStateChanged: (() -> Unit)? = null
@@ -217,7 +236,24 @@ class CourseModeManager(
         onStateChanged?.invoke()
     }
 
+    /**
+     * Jump the virtual course position to [targetDistanceM] without changing
+     * recorded run distance. Subsequent running advances forward from that point.
+     */
+    fun seekToCourseDistance(targetDistanceM: Double) {
+        val currentTrack = track ?: return
+        if (currentTrack.isEmpty) return
+        val clampedTarget = targetDistanceM.coerceIn(0.0, currentTrack.totalDistanceM)
+        courseDistanceOffsetM = clampedTarget - getDistanceMeters()
+        if (autoIncline) {
+            inclineEngine.reset()
+            tick(forceIncline = true)
+        }
+        onStateChanged?.invoke()
+    }
+
     fun onRunReset() {
+        courseDistanceOffsetM = 0.0
         inclineEngine.reset()
         onStateChanged?.invoke()
     }
@@ -226,13 +262,14 @@ class CourseModeManager(
         loadedCourse = course
         val points = CoursePointCodec.decode(course.pointsJson)
         track = CourseGeometry.buildTrack(points, course.name)
+        courseDistanceOffsetM = 0.0
         inclineEngine.reset()
         onStateChanged?.invoke()
     }
 
     private fun currentDistanceOnCourse(): Double {
         val total = track?.totalDistanceM ?: return 0.0
-        return getDistanceMeters().coerceIn(0.0, total)
+        return (getDistanceMeters() + courseDistanceOffsetM).coerceIn(0.0, total)
     }
 
     private fun normalizeScale(percent: Int): Int {

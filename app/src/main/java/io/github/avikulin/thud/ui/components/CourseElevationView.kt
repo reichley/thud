@@ -5,19 +5,24 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.R
+import io.github.avikulin.thud.util.CourseElevationSeek
 import io.github.avikulin.thud.util.CourseGeometry
 import kotlin.math.max
 
 /**
  * Compact elevation profile with completed fill and a current-position marker.
+ * Tapping or dragging along the plot drops in at that course distance.
  */
 class CourseElevationView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
+
+    var onSeekCourseDistance: ((Double) -> Unit)? = null
 
     private val backgroundPaint = Paint().apply {
         color = ContextCompat.getColor(context, R.color.chart_background)
@@ -41,6 +46,10 @@ class CourseElevationView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = resources.getDimension(R.dimen.course_elevation_stroke)
     }
+    private val seekMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.course_position_dot)
+        style = Paint.Style.FILL
+    }
     private val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.text_label_dim)
         textAlign = Paint.Align.CENTER
@@ -49,13 +58,54 @@ class CourseElevationView @JvmOverloads constructor(
 
     private var track: CourseGeometry.CourseTrack? = null
     private var distanceM: Double = 0.0
+    private var seeking = false
     private val fillPath = Path()
     private val linePath = Path()
+    private val seekRadius = resources.getDimension(R.dimen.course_position_radius)
+
+    init {
+        isClickable = true
+    }
 
     fun setCourse(track: CourseGeometry.CourseTrack?, distanceM: Double) {
         this.track = track
         this.distanceM = distanceM
         invalidate()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val current = track
+        if (current == null || current.points.size < 2 || current.totalDistanceM <= 0.0) {
+            return super.onTouchEvent(event)
+        }
+        if (onSeekCourseDistance == null) {
+            return super.onTouchEvent(event)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                seeking = true
+                seekFromTouchX(event.x, current)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                seeking = false
+                seekFromTouchX(event.x, current)
+                performClick()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                seeking = false
+                invalidate()
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -116,5 +166,21 @@ class CourseElevationView @JvmOverloads constructor(
 
         val markerX = xAt(progress)
         canvas.drawLine(markerX, pad, markerX, pad + plotH, markerPaint)
+        if (seeking) {
+            val sample = CourseGeometry.interpolate(current, progress)
+            canvas.drawCircle(markerX, yAt(sample.elevationM), seekRadius, seekMarkerPaint)
+        }
+    }
+
+    private fun seekFromTouchX(x: Float, current: CourseGeometry.CourseTrack) {
+        val pad = resources.getDimension(R.dimen.course_plot_padding)
+        val distance = CourseElevationSeek.distanceAtPlotX(
+            x = x,
+            plotLeft = pad,
+            plotRight = width - pad,
+            totalDistanceM = current.totalDistanceM
+        )
+        onSeekCourseDistance?.invoke(distance)
+        invalidate()
     }
 }

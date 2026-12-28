@@ -25,6 +25,7 @@ class CoursePanelView @JvmOverloads constructor(
     var onToggleAutoIncline: (() -> Unit)? = null
     var onCycleGradeScale: (() -> Unit)? = null
     var onToggleTopo: (() -> Unit)? = null
+    var onSeekCourseDistance: ((Double) -> Unit)? = null
 
     private val routeView = CourseRouteView(context)
     private val elevationView = CourseElevationView(context)
@@ -50,6 +51,9 @@ class CoursePanelView @JvmOverloads constructor(
         addView(titleView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         addView(routeView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1.1f))
+        elevationView.onSeekCourseDistance = { distanceM ->
+            onSeekCourseDistance?.invoke(distanceM)
+        }
         addView(elevationView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 0.9f))
 
         statsView = TextView(context).apply {
