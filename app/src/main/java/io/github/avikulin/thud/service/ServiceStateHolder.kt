@@ -286,6 +286,11 @@ class ServiceStateHolder {
     // ==================== Chart Settings ====================
     @Volatile var chartZoomTimeframeMinutes = 3  // Default 3 minutes for TIMEFRAME zoom mode
 
+    // ==================== Optional HUD Buttons ====================
+    // Hidden unless the user enables them in Settings. Per-profile.
+    @Volatile var hudShowControllerButton = false
+    @Volatile var hudShowScreenshotButton = false
+
     // ==================== FTMS Server Settings ====================
     // Control BLE and DirCon (WiFi) FTMS server behavior
     @Volatile var ftmsBleReadEnabled = false           // BLE: broadcast treadmill data

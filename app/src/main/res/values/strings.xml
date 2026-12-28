@@ -39,6 +39,9 @@
 
     <string name="settings_chart_zoom_timeframe">Zoom window</string>
     <string name="settings_chart_zoom_timeframe_suffix">\u0027</string>
+    <string name="settings_hud_buttons_subtitle">HUD buttons</string>
+    <string name="settings_hud_show_controller_button">Show Controller button</string>
+    <string name="settings_hud_show_screenshot_button">Show Screenshot button</string>
 
     <!-- FIT Export Tab -->
     <string name="fit_export_description">Configure device identity. IMPORTANT: Serial must differ from your Garmin watch for Training Load sync. Manufacturer 1=Garmin (Strava), 89=Tacx (Stryd).</string>
