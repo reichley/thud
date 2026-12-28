@@ -2859,6 +2859,15 @@ class HUDService : Service(),
         // Update engine with calculated distance (from adjusted speed, not raw treadmill)
         workoutEngineManager.onDistanceUpdate(workoutRecorder.calculatedDistanceKm)
 
+        // GlassOS only emits speed/incline telemetry on change. During steady-state
+        // running the 1 Hz elapsed-time callback is the heartbeat that advances
+        // course distance, so Auto-Incline must tick here or the motor stays frozen
+        // at the initial grade.
+        courseModeManager.tick()
+        if (chartManager.isVisible) {
+            chartManager.refreshCoursePanel()
+        }
+
         hudDisplayManager.updateElapsedTime(seconds)
 
         // Update training metrics periodically (throttled to every 5 seconds internally)
