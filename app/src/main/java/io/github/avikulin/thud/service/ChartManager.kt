@@ -319,6 +319,9 @@ class ChartManager(
                 val manager = courseMode
                 if (manager != null) manager.setTopoEnabled(!manager.topoEnabled)
             }
+            created.onSeekCourseDistance = { distanceM ->
+                courseMode?.seekToCourseDistance(distanceM)
+            }
             coursePanelView = created
         }
         if (panel.parent != null) {

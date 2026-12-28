@@ -35,6 +35,7 @@ class CourseModeManager internal constructor(
         setTreadmillIncline = setTreadmillIncline,
         getDistanceMeters = getDistanceMeters
     )
+
     companion object {
         private const val TAG = "CourseModeManager"
         const val SLOT_METRICS = "metrics"
@@ -83,6 +84,14 @@ class CourseModeManager internal constructor(
         private set
 
     @Volatile var track: CourseGeometry.CourseTrack? = null
+        private set
+
+    /**
+     * Virtual shift so the runner can drop in anywhere on the course.
+     * Course position is recorded run distance plus this offset. FIT / HUD
+     * run distance itself is never rewritten.
+     */
+    @Volatile var courseDistanceOffsetM: Double = 0.0
         private set
 
     var onStateChanged: (() -> Unit)? = null
@@ -231,7 +240,24 @@ class CourseModeManager internal constructor(
         onStateChanged?.invoke()
     }
 
+    /**
+     * Jump the virtual course position to [targetDistanceM] without changing
+     * recorded run distance. Subsequent running advances forward from that point.
+     */
+    fun seekToCourseDistance(targetDistanceM: Double) {
+        val currentTrack = track ?: return
+        if (currentTrack.isEmpty) return
+        val clampedTarget = targetDistanceM.coerceIn(0.0, currentTrack.totalDistanceM)
+        courseDistanceOffsetM = clampedTarget - getDistanceMeters()
+        if (autoIncline) {
+            inclineEngine.reset()
+            tick(forceIncline = true)
+        }
+        onStateChanged?.invoke()
+    }
+
     fun onRunReset() {
+        courseDistanceOffsetM = 0.0
         inclineEngine.reset()
         onStateChanged?.invoke()
     }
@@ -240,6 +266,7 @@ class CourseModeManager internal constructor(
         loadedCourse = course
         val points = CoursePointCodec.decode(course.pointsJson)
         track = CourseGeometry.buildTrack(points, course.name)
+        courseDistanceOffsetM = 0.0
         inclineEngine.reset()
         onStateChanged?.invoke()
     }
@@ -248,13 +275,14 @@ class CourseModeManager internal constructor(
     internal fun attachTrack(courseTrack: CourseGeometry.CourseTrack) {
         loadedCourse = null
         track = courseTrack
+        courseDistanceOffsetM = 0.0
         inclineEngine.reset()
         onStateChanged?.invoke()
     }
 
     private fun currentDistanceOnCourse(): Double {
         val total = track?.totalDistanceM ?: return 0.0
-        return getDistanceMeters().coerceIn(0.0, total)
+        return (getDistanceMeters() + courseDistanceOffsetM).coerceIn(0.0, total)
     }
 
     private fun normalizeScale(percent: Int): Int {
