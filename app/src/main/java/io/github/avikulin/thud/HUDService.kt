@@ -480,6 +480,7 @@ class HUDService : Service(),
         workoutPanelManager = WorkoutPanelManager(this, windowManager, state)
         workoutPanelManager.listener = this
         workoutPanelManager.getWorkoutState = { workoutEngineManager.getState() }
+        chartManager.onVisibilityChanged = { workoutPanelManager.refreshLayout() }
 
         popupManager = PopupManager(
             this, windowManager, serviceScope, state,

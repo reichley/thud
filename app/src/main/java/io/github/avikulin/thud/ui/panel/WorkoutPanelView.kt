@@ -11,6 +11,8 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.abs
 import kotlin.math.sin
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.util.HeartRateZones
@@ -49,6 +51,14 @@ class WorkoutPanelView(context: Context) : View(context) {
     private var isHrAdjustmentActive: Boolean = false
     private var hrAdjustmentDirection: String? = null
     private var isWorkoutLoaded: Boolean = false
+    private var stepListScrollY: Float = 0f
+    private var pendingAutoScrollToCurrent: Boolean = false
+    private var lastDrawnStepListTop: Float = 0f
+    private var lastDrawnStepListHeight: Float = 0f
+    private var touchDownY: Float = 0f
+    private var lastTouchY: Float = 0f
+    private var draggingStepList: Boolean = false
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     /** Lactate Threshold HR for converting percentages to BPM. */
     var userLthrBpm: Int = 170
@@ -75,8 +85,6 @@ class WorkoutPanelView(context: Context) : View(context) {
     private val controlButtonMargin = resources.getDimensionPixelSize(R.dimen.control_button_margin)
     private val progressBarHeight = resources.getDimensionPixelSize(R.dimen.progress_bar_height)
     private val progressBarCornerRadius = resources.getDimensionPixelSize(R.dimen.progress_bar_corner_radius).toFloat()
-    private val cornerRadius = resources.getDimensionPixelSize(R.dimen.workout_panel_corner_radius).toFloat()
-    private val borderWidth = resources.getDimensionPixelSize(R.dimen.workout_panel_border_width).toFloat()
 
     // ==================== Text Sizes ====================
 
@@ -89,7 +97,6 @@ class WorkoutPanelView(context: Context) : View(context) {
 
     // ==================== Colors ====================
 
-    private val backgroundColor = ContextCompat.getColor(context, R.color.workout_panel_background)
     private val textPrimary = ContextCompat.getColor(context, R.color.text_primary)
     private val textLabel = ContextCompat.getColor(context, R.color.text_label)
     private val stepPendingColor = ContextCompat.getColor(context, R.color.step_pending)
@@ -98,7 +105,6 @@ class WorkoutPanelView(context: Context) : View(context) {
     private val progressBgColor = ContextCompat.getColor(context, R.color.progress_bar_background)
     private val progressFillColor = ContextCompat.getColor(context, R.color.progress_bar_fill)
     private val controlButtonBg = ContextCompat.getColor(context, R.color.control_button_background)
-    private val panelBorderColor = ContextCompat.getColor(context, R.color.overlay_glass_border)
     private val hrWarningColor = ContextCompat.getColor(context, R.color.hr_target_warning)
 
     // ==================== Cached Strings ====================
@@ -122,17 +128,6 @@ class WorkoutPanelView(context: Context) : View(context) {
         cooldownStepCount > 0 && index >= warmupStepCount + mainStepCount
 
     // ==================== Paints ====================
-
-    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = backgroundColor
-        style = Paint.Style.FILL
-    }
-
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = panelBorderColor
-        style = Paint.Style.STROKE
-        strokeWidth = borderWidth
-    }
 
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textPrimary
@@ -209,7 +204,6 @@ class WorkoutPanelView(context: Context) : View(context) {
 
     // ==================== Reusable Drawing Objects ====================
 
-    private val bgRect = RectF()
     private val buttonRect = RectF()
     private val progressBgRect = RectF()
     private val progressFillRect = RectF()
@@ -232,6 +226,7 @@ class WorkoutPanelView(context: Context) : View(context) {
                 isTransitioning = false
                 currentStepIndex = -1
                 previousCountdownSeconds = null
+                pendingAutoScrollToCurrent = false
                 stopCountdownAudio()
             }
             is WorkoutExecutionState.Running -> {
@@ -243,6 +238,9 @@ class WorkoutPanelView(context: Context) : View(context) {
 
                 // Update state values
                 currentStepIndex = state.currentStepIndex
+                if (currentStepIndex != oldStepIndex) {
+                    pendingAutoScrollToCurrent = true
+                }
                 stepElapsedMs = state.stepElapsedMs
                 stepDistanceMeters = state.stepDistanceMeters
                 isRunning = true
@@ -286,7 +284,11 @@ class WorkoutPanelView(context: Context) : View(context) {
             }
             is WorkoutExecutionState.Paused -> {
                 workoutName = state.workout.name
+                val oldStepIndex = currentStepIndex
                 currentStepIndex = state.currentStepIndex
+                if (currentStepIndex != oldStepIndex) {
+                    pendingAutoScrollToCurrent = true
+                }
                 stepElapsedMs = state.stepElapsedMs
                 stepDistanceMeters = state.stepDistanceMeters
                 isRunning = false
@@ -319,7 +321,27 @@ class WorkoutPanelView(context: Context) : View(context) {
         warmupStepCount = phaseCounts?.first ?: 0
         mainStepCount = phaseCounts?.second ?: executionSteps.size
         cooldownStepCount = phaseCounts?.third ?: 0
+        stepListScrollY = 0f
+        pendingAutoScrollToCurrent = currentStepIndex >= 0
         invalidate()
+    }
+
+    /**
+     * Height needed to show header, every step row, current-step detail, and controls.
+     * The overlay manager caps this against the chart and screen.
+     */
+    fun desiredContentHeightPx(): Int {
+        return WorkoutPanelLayout.contentHeightPx(
+            WorkoutPanelLayout.ContentSpec(
+                stepCount = steps.size,
+                panelPaddingPx = panelPadding,
+                headerHeightPx = headerHeight,
+                stepItemHeightPx = stepItemHeight,
+                stepItemMarginPx = stepItemMargin,
+                controlButtonSizePx = controlButtonSize,
+                currentStepDetailHeightPx = kotlin.math.ceil(calculateCurrentStepDetailHeight().toDouble()).toInt()
+            )
+        )
     }
 
     /**
@@ -335,11 +357,8 @@ class WorkoutPanelView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        // Draw glass background and hairline border
-        val inset = borderWidth / 2f
-        bgRect.set(inset, inset, width.toFloat() - inset, height.toFloat() - inset)
-        canvas.drawRoundRect(bgRect, cornerRadius, cornerRadius, backgroundPaint)
-        canvas.drawRoundRect(bgRect, cornerRadius, cornerRadius, borderPaint)
+        // Glass fill and hairline border come from HudGlassTiles.panelDrawable
+        // on the overlay view; clipToOutline keeps the rounded corners.
 
         // Calculate reserved heights for fixed areas
         val buttonHeight = (controlButtonSize * 1.5f).toInt()
@@ -477,40 +496,59 @@ class WorkoutPanelView(context: Context) : View(context) {
     }
 
     private fun drawStepList(canvas: Canvas, startY: Float, availableHeight: Float): Float {
-        if (steps.isEmpty()) return startY
+        lastDrawnStepListTop = startY
+        lastDrawnStepListHeight = availableHeight
+        if (steps.isEmpty() || availableHeight <= 0f) return startY
 
-        var yOffset = startY + stepItemMargin
+        val contentHeight = WorkoutPanelLayout.stepListHeightPx(
+            steps.size, stepItemHeight, stepItemMargin
+        ).toFloat()
+        val maxScroll = (contentHeight - availableHeight).coerceAtLeast(0f)
+        if (pendingAutoScrollToCurrent) {
+            scrollCurrentStepIntoView(availableHeight)
+            pendingAutoScrollToCurrent = false
+        }
+        stepListScrollY = stepListScrollY.coerceIn(0f, maxScroll)
 
-        // Calculate max visible steps based on available height
-        val moreStepsIndicatorHeight = stepItemHeight / 2
-        val heightPerStep = stepItemHeight
-        val maxStepsFromHeight = ((availableHeight - stepItemMargin * 2 - moreStepsIndicatorHeight) / heightPerStep).toInt()
-        val maxVisibleSteps = maxStepsFromHeight.coerceIn(1, 8)  // At least 1, at most 8
+        val clipBottom = startY + availableHeight
+        canvas.save()
+        canvas.clipRect(0f, startY, width.toFloat(), clipBottom)
 
-        val startIdx = maxOf(0, currentStepIndex - 2)
-        val endIdx = minOf(steps.size, startIdx + maxVisibleSteps)
-
-        for (i in startIdx until endIdx) {
+        val contentTop = startY + stepItemMargin - stepListScrollY
+        for (i in steps.indices) {
+            val y = contentTop + i * stepItemHeight
+            if (y + stepItemHeight < startY || y > clipBottom) continue
             val step = steps[i]
             val isCurrentStep = i == currentStepIndex
-            val isCompleted = i < currentStepIndex
-
-            yOffset = drawStepItem(canvas, yOffset, step, i, isCurrentStep, isCompleted)
+            val isCompleted = currentStepIndex >= 0 && i < currentStepIndex
+            drawStepItem(canvas, y, step, i, isCurrentStep, isCompleted)
         }
 
-        // Show "..." if there are more steps
-        if (endIdx < steps.size) {
-            stepDetailPaint.color = textLabel
-            canvas.drawText(
-                context.getString(R.string.workout_panel_more_steps, steps.size - endIdx),
-                panelPadding + stepIndicatorSize + 8f,
-                yOffset + stepDetailTextSize,
-                stepDetailPaint
-            )
-            yOffset += stepItemHeight / 2
-        }
+        canvas.restore()
+        return startY + availableHeight.coerceAtMost(contentHeight)
+    }
 
-        return yOffset + stepItemMargin
+    private fun scrollCurrentStepIntoView(availableHeight: Float) {
+        if (currentStepIndex < 0 || currentStepIndex >= steps.size) return
+        val stepTop = (stepItemMargin + currentStepIndex * stepItemHeight).toFloat()
+        val stepBottom = stepTop + stepItemHeight
+        if (stepTop < stepListScrollY) {
+            stepListScrollY = stepTop
+        } else if (stepBottom > stepListScrollY + availableHeight) {
+            stepListScrollY = stepBottom - availableHeight
+        }
+    }
+
+    private fun scrollStepListBy(deltaY: Float) {
+        val contentHeight = WorkoutPanelLayout.stepListHeightPx(
+            steps.size, stepItemHeight, stepItemMargin
+        ).toFloat()
+        val maxScroll = (contentHeight - lastDrawnStepListHeight).coerceAtLeast(0f)
+        stepListScrollY = (stepListScrollY + deltaY).coerceIn(0f, maxScroll)
+    }
+
+    private fun isInStepList(y: Float): Boolean {
+        return y >= lastDrawnStepListTop && y <= lastDrawnStepListTop + lastDrawnStepListHeight
     }
 
     private fun drawStepItem(
@@ -908,34 +946,65 @@ class WorkoutPanelView(context: Context) : View(context) {
     // ==================== Touch Handling ====================
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_UP) {
-            val x = event.x
-            val y = event.y
-
-            // Control buttons only work when running or paused
-            if (isRunning || isPaused) {
-                buttonBounds["next"]?.let {
-                    if (it.contains(x, y)) {
-                        onNextStepClicked?.invoke()
-                        return true
-                    }
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                touchDownY = event.y
+                lastTouchY = event.y
+                draggingStepList = false
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dy = lastTouchY - event.y
+                if (!draggingStepList &&
+                    abs(event.y - touchDownY) > touchSlop &&
+                    isInStepList(touchDownY)
+                ) {
+                    draggingStepList = true
                 }
-
-                buttonBounds["prev"]?.let {
-                    if (it.contains(x, y)) {
-                        onPrevStepClicked?.invoke()
-                        return true
-                    }
+                if (draggingStepList) {
+                    scrollStepListBy(dy)
+                    lastTouchY = event.y
+                    invalidate()
                 }
-
-                buttonBounds["resetToStep"]?.let {
-                    if (it.contains(x, y)) {
-                        onResetToStepClicked?.invoke()
-                        return true
-                    }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!draggingStepList) {
+                    handleControlButtonTap(event.x, event.y)
                 }
+                draggingStepList = false
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                draggingStepList = false
+                return true
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun handleControlButtonTap(x: Float, y: Float) {
+        // Control buttons only work when running or paused
+        if (!isRunning && !isPaused) return
+
+        buttonBounds["next"]?.let {
+            if (it.contains(x, y)) {
+                onNextStepClicked?.invoke()
+                return
+            }
+        }
+
+        buttonBounds["prev"]?.let {
+            if (it.contains(x, y)) {
+                onPrevStepClicked?.invoke()
+                return
+            }
+        }
+
+        buttonBounds["resetToStep"]?.let {
+            if (it.contains(x, y)) {
+                onResetToStepClicked?.invoke()
+            }
+        }
     }
 }

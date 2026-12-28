@@ -94,7 +94,7 @@
     <!-- ==================== Workout Panel ==================== -->
 
     <item name="workout_panel_width_fraction" format="float" type="dimen">0.15</item>
-    <!-- Panel positioned below HUD (top 8%) with gap, above chart (bottom 35%) -->
+    <!-- Max panel height when the chart is hidden. Live height follows step count. -->
     <item name="workout_panel_height_fraction" format="float" type="dimen">0.50</item>
     <item name="workout_panel_top_offset_fraction" format="float" type="dimen">0.10</item>
     <dimen name="workout_panel_padding">12dp</dimen>
