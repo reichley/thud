@@ -57,6 +57,8 @@ class ChartManager(
     private var toggleCourseBtn: TextView? = null
     private var courseMode: CourseModeManager? = null
     var onPickCourse: (() -> Unit)? = null
+    /** Fired after the chart overlay is shown or hidden so sibling overlays can relayout. */
+    var onVisibilityChanged: (() -> Unit)? = null
     private val chartUpdateHandler = Handler(Looper.getMainLooper())
     private var chartTimerActive = false
     private val chartUpdateRunnable = object : Runnable {
@@ -146,6 +148,7 @@ class ChartManager(
         // Start periodic chart updates
         scheduleChartUpdate()
         Log.d(TAG, "Chart shown")
+        onVisibilityChanged?.invoke()
     }
 
     /**
@@ -592,6 +595,7 @@ class ChartManager(
             }
         }
         Log.d(TAG, "Chart hidden")
+        onVisibilityChanged?.invoke()
     }
 
     /**
@@ -801,5 +805,6 @@ class ChartManager(
         courseMode?.onStateChanged = null
         courseMode = null
         state.isChartVisible.set(false)
+        onVisibilityChanged?.invoke()
     }
 }
