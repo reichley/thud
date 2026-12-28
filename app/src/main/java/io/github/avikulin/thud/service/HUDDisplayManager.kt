@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import io.github.avikulin.thud.util.FanLevel
 import io.github.avikulin.thud.util.HeartRateZones
 import io.github.avikulin.thud.util.PowerZones
 import io.github.avikulin.thud.util.VentilationZones
@@ -54,6 +55,8 @@ class HUDDisplayManager(
         fun onUserClicked()
         fun onSettingsClicked()
         fun onCloseClicked()
+        fun onFanUpClicked()
+        fun onFanDownClicked()
     }
 
     var listener: Listener? = null
@@ -90,6 +93,9 @@ class HUDDisplayManager(
     private var tvTrainingMetrics: TextView? = null
     private var btnVolumeUp: View? = null
     private var btnVolumeDown: View? = null
+    private var btnFanUp: View? = null
+    private var btnFanDown: View? = null
+    private var tvFanState: TextView? = null
     private var btnWorkouts: View? = null
     private var btnChart: ImageView? = null
     private var btnCamera: ImageView? = null
@@ -219,6 +225,9 @@ class HUDDisplayManager(
             tvTrainingMetrics = topView?.findViewById(R.id.tvTrainingMetrics)
             btnVolumeUp = topView?.findViewById(R.id.btnVolumeUp)
             btnVolumeDown = topView?.findViewById(R.id.btnVolumeDown)
+            btnFanUp = topView?.findViewById(R.id.btnFanUp)
+            btnFanDown = topView?.findViewById(R.id.btnFanDown)
+            tvFanState = topView?.findViewById(R.id.tvFanState)
             btnWorkouts = topView?.findViewById(R.id.btnWorkouts)
             btnChart = topView?.findViewById(R.id.btnChart)
             btnCamera = topView?.findViewById(R.id.btnCamera)
@@ -264,6 +273,8 @@ class HUDDisplayManager(
             breathingBox?.setOnClickListener { listener?.onBreathingBoxClicked() }
             btnVolumeUp?.setOnClickListener { adjustMediaVolume(AudioManager.ADJUST_RAISE) }
             btnVolumeDown?.setOnClickListener { adjustMediaVolume(AudioManager.ADJUST_LOWER) }
+            btnFanUp?.setOnClickListener { listener?.onFanUpClicked() }
+            btnFanDown?.setOnClickListener { listener?.onFanDownClicked() }
             btnWorkouts?.setOnClickListener { listener?.onWorkoutsClicked() }
             btnChart?.setOnClickListener { listener?.onChartClicked() }
             btnCamera?.setOnClickListener { listener?.onCameraClicked() }
@@ -328,6 +339,9 @@ class HUDDisplayManager(
             tvTrainingMetrics = null
             btnVolumeUp = null
             btnVolumeDown = null
+            btnFanUp = null
+            btnFanDown = null
+            tvFanState = null
             btnWorkouts = null
             btnChart = null
             btnCamera = null
@@ -385,6 +399,22 @@ class HUDDisplayManager(
         // Use workout-relative time from recorder (resets when workout starts)
         val elapsedSeconds = getWorkoutElapsedSeconds?.invoke() ?: state.currentElapsedSeconds
         tvTime?.text = PaceConverter.formatDuration(elapsedSeconds)
+        updateFanState(state.currentFanLevel)
+    }
+
+    fun updateFanState(level: Int) {
+        mainHandler.post {
+            tvFanState?.text = service.getString(fanStateStringRes(level))
+        }
+    }
+
+    private fun fanStateStringRes(level: Int): Int = when (level) {
+        FanLevel.OFF -> R.string.hud_fan_state_off
+        FanLevel.LOW -> R.string.hud_fan_state_low
+        FanLevel.MEDIUM -> R.string.hud_fan_state_medium
+        FanLevel.HIGH -> R.string.hud_fan_state_high
+        FanLevel.AUTO -> R.string.hud_fan_state_auto
+        else -> R.string.hud_fan_state_unknown
     }
 
     /**

@@ -2,6 +2,7 @@ package io.github.avikulin.thud.service
 
 import com.ifit.glassos.workout.WorkoutState
 import io.github.avikulin.thud.util.DfaAlpha1Calculator
+import io.github.avikulin.thud.util.FanLevel
 import io.github.avikulin.thud.util.PaceConverter
 import io.github.avikulin.thud.util.SpeedCalibrationManager
 import io.github.avikulin.thud.util.VentilationZones
@@ -36,6 +37,8 @@ class ServiceStateHolder {
     @Volatile var targetAdjustedSpeedKph = 0.0
     @Volatile var currentHeartRateBpm = 0.0
     @Volatile var currentElapsedSeconds = 0
+    /** GlassOS fan level: [FanLevel]. */
+    @Volatile var currentFanLevel = FanLevel.UNKNOWN
 
     // ==================== Stryd Foot Pod State ====================
     @Volatile var currentPowerWatts = 0.0       // Adjusted power (raw + incline contribution)

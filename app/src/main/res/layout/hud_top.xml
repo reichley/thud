@@ -310,6 +310,38 @@
                 android:contentDescription="@string/hud_volume_down_content_description" />
         </LinearLayout>
 
+        <!-- Fan tile: stacked FAN + / state / FAN - to the right of volume -->
+        <LinearLayout
+            android:id="@+id/fanBox"
+            style="@style/HudBox.Volume"
+            android:layout_marginStart="@dimen/box_margin"
+            android:layout_marginEnd="@dimen/box_margin">
+
+            <TextView
+                android:id="@+id/btnFanUp"
+                style="@style/HudText.Volume"
+                android:text="@string/hud_fan_up"
+                android:contentDescription="@string/hud_fan_up_content_description" />
+
+            <TextView
+                android:id="@+id/tvFanState"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:paddingTop="@dimen/hud_fan_state_padding_vertical"
+                android:paddingBottom="@dimen/hud_fan_state_padding_vertical"
+                android:text="@string/hud_fan_state_unknown"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/hud_fan_state_text_size"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnFanDown"
+                style="@style/HudText.Volume"
+                android:text="@string/hud_fan_down"
+                android:contentDescription="@string/hud_fan_down_content_description" />
+        </LinearLayout>
+
         <!-- Service Buttons Box -->
         <LinearLayout
             android:id="@+id/serviceButtonsBox"

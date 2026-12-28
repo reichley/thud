@@ -144,6 +144,16 @@
     <string name="hud_volume_down">VOL -</string>
     <string name="hud_volume_up_content_description">Raise media volume</string>
     <string name="hud_volume_down_content_description">Lower media volume</string>
+    <string name="hud_fan_up">FAN +</string>
+    <string name="hud_fan_down">FAN -</string>
+    <string name="hud_fan_up_content_description">Increase fan speed</string>
+    <string name="hud_fan_down_content_description">Decrease fan speed</string>
+    <string name="hud_fan_state_off">OFF</string>
+    <string name="hud_fan_state_low">LOW</string>
+    <string name="hud_fan_state_medium">MED</string>
+    <string name="hud_fan_state_high">HIGH</string>
+    <string name="hud_fan_state_auto">AUTO</string>
+    <string name="hud_fan_state_unknown">--</string>
     <string name="default_tss">--</string>
     <string name="label_dfa">DFA a1</string>
     <string name="default_dfa">--</string>
