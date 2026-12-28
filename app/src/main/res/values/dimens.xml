@@ -249,6 +249,14 @@
     <dimen name="course_control_button_height">40dp</dimen>
     <dimen name="course_control_button_margin">3dp</dimen>
     <dimen name="course_picker_row_padding">12dp</dimen>
+    <dimen name="course_summary_width">1280px</dimen>
+    <dimen name="course_summary_height">800px</dimen>
+    <dimen name="course_summary_stats_height">96px</dimen>
+    <dimen name="course_summary_stats_padding">16px</dimen>
+    <dimen name="course_summary_title_text_size">28px</dimen>
+    <dimen name="course_summary_stats_text_size">20px</dimen>
+    <item name="course_summary_dialog_width_fraction" format="float" type="dimen">0.62</item>
+    <item name="course_summary_dialog_height_fraction" format="float" type="dimen">0.48</item>
 
     <!-- ==================== Remote Control Config ==================== -->
 

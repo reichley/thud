@@ -603,4 +603,7 @@
     <string name="course_btn_import_garmin">Garmin</string>
     <string name="course_import_failed">Could not import course: %1$s</string>
     <string name="course_import_ok">Loaded course %1$s</string>
+    <string name="course_summary_title">Course map</string>
+    <string name="course_summary_stats_line">%1$s  ·  %2$s  ·  %3$s  ·  ↑ %4$s  ·  %5$s  ·  %6$s / %7$s</string>
+    <string name="course_summary_saved">Saved course map %1$s</string>
 </resources>
