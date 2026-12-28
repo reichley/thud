@@ -211,6 +211,7 @@ class HUDService : Service(),
         val pauseEvents: List<io.github.avikulin.thud.service.PauseEvent>,
         val executionSteps: List<ExecutionStep>?,  // null for free runs (flattened for runtime)
         val originalSteps: List<io.github.avikulin.thud.data.entity.WorkoutStep>?,  // null for free runs (hierarchical for FIT)
+        val garminWorkoutId: Long? = null,  // Garmin Connect workoutId for training_file pairing
         val userSettings: UserExportSettings,
         val hrSensors: List<Pair<String, String>> = emptyList(),  // index-ordered (MAC, name) for FIT field labels
         val rrIntervalsBySensor: Map<String, List<Pair<Long, Float>>> = emptyMap(),
@@ -912,10 +913,11 @@ class HUDService : Service(),
         val pauseEvents = workoutRecorder.getPauseEvents()
         val executionSteps = workoutEngineManager.getExecutionSteps().takeIf { it.isNotEmpty() }
         val originalSteps = workoutEngineManager.getOriginalSteps().takeIf { it.isNotEmpty() }
+        val garminWorkoutId = workoutEngineManager.getCurrentWorkout()?.garminWorkoutId
 
         Log.d(TAG, "createRunSnapshot: workoutName=$workoutName, dataSize=${data.size}, " +
             "pauseEvents=${pauseEvents.size}, executionSteps=${executionSteps?.size ?: "null"}, " +
-            "originalSteps=${originalSteps?.size ?: "null"}")
+            "originalSteps=${originalSteps?.size ?: "null"}, garminWorkoutId=$garminWorkoutId")
 
         return RunSnapshot(
             workoutName = workoutName,
@@ -924,6 +926,7 @@ class HUDService : Service(),
             pauseEvents = pauseEvents.toList(),
             executionSteps = executionSteps?.toList(),
             originalSteps = originalSteps?.toList(),
+            garminWorkoutId = garminWorkoutId,
             hrSensors = workoutRecorder.getHrSensors(),
             rrIntervalsBySensor = workoutRecorder.getRrIntervalsBySensor(),
             activeDfaSensorMac = state.activeDfaSensorMac,
@@ -1040,7 +1043,8 @@ class HUDService : Service(),
                     calibrationInclineMinPercent = state.calibrationInclineMinPercent,
                     calibrationInclineMaxPercent = state.calibrationInclineMaxPercent,
                     tymewearId = snapshot.tymewearId,
-                    activeDfaSensorMac = snapshot.activeDfaSensorMac
+                    activeDfaSensorMac = snapshot.activeDfaSensorMac,
+                    garminWorkoutId = snapshot.garminWorkoutId
                 )
                 if (fitResult != null) {
                     exportedCount++
