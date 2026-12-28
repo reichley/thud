@@ -215,7 +215,7 @@ class CourseModeManager internal constructor(
      * Advance course progress from live run distance and optionally command incline.
      * Safe to call from the telemetry thread; incline commands hop through TelemetryManager.
      */
-    fun tick(forceIncline: Boolean = false) {
+    fun tick(forceIncline: Boolean = false, nowMs: Long = System.currentTimeMillis()) {
         val currentTrack = track ?: return
         if (currentTrack.isEmpty) return
         inclineEngine.minInclinePercent = state.minInclinePercent
@@ -223,11 +223,15 @@ class CourseModeManager internal constructor(
         inclineEngine.gradeScalePercent = gradeScalePercent
 
         if (!autoIncline) return
+        // Incline motor commands require a moving belt. Periodic 1 Hz ticks and
+        // forceIncline (Auto-Incline toggle / grade scale) both wait until speed
+        // is live; the first running tick then applies the current course grade.
+        if (state.currentSpeedKph <= 0.0) return
         val distance = currentDistanceOnCourse()
         val grade = CourseGeometry.gradeAt(currentTrack, distance)
         val command = inclineEngine.nextCommand(
             rawGradePercent = grade,
-            nowMs = System.currentTimeMillis(),
+            nowMs = nowMs,
             distanceM = distance,
             force = forceIncline
         ) ?: return
@@ -262,6 +266,15 @@ class CourseModeManager internal constructor(
         loadedCourse = course
         val points = CoursePointCodec.decode(course.pointsJson)
         track = CourseGeometry.buildTrack(points, course.name)
+        courseDistanceOffsetM = 0.0
+        inclineEngine.reset()
+        onStateChanged?.invoke()
+    }
+
+    /** Attach a processed track without touching the course database. Used by unit tests. */
+    internal fun attachTrack(courseTrack: CourseGeometry.CourseTrack) {
+        loadedCourse = null
+        track = courseTrack
         courseDistanceOffsetM = 0.0
         inclineEngine.reset()
         onStateChanged?.invoke()

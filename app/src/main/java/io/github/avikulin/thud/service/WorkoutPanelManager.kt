@@ -5,11 +5,13 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.data.entity.Workout
 import io.github.avikulin.thud.domain.engine.ExecutionStep
 import io.github.avikulin.thud.domain.engine.WorkoutExecutionState
+import io.github.avikulin.thud.ui.panel.WorkoutPanelLayout
 import io.github.avikulin.thud.ui.panel.WorkoutPanelView
 
 /**
@@ -37,6 +39,7 @@ class WorkoutPanelManager(
     var listener: Listener? = null
 
     private var workoutPanelView: WorkoutPanelView? = null
+    private var panelParams: WindowManager.LayoutParams? = null
     private var refreshTimerActive = false
     private val refreshHandler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -63,20 +66,11 @@ class WorkoutPanelManager(
 
         val resources = service.resources
         val panelWidthFraction = resources.getFloat(R.dimen.workout_panel_width_fraction)
-        val panelHeightFraction = resources.getFloat(R.dimen.workout_panel_height_fraction)
         val panelTopOffsetFraction = resources.getFloat(R.dimen.workout_panel_top_offset_fraction)
 
         val panelWidth = OverlayHelper.calculateWidth(state.screenWidth, panelWidthFraction)
-        val panelHeight = OverlayHelper.calculateHeight(state.screenHeight, panelHeightFraction)
         val panelYOffset = OverlayHelper.calculateHeight(state.screenHeight, panelTopOffsetFraction)
         val edgeMargin = resources.getDimensionPixelSize(R.dimen.overlay_edge_margin)
-        val panelParams = OverlayHelper.createOverlayParams(
-            width = panelWidth,
-            height = panelHeight,
-            gravity = Gravity.START or Gravity.TOP,
-            x = edgeMargin,
-            y = panelYOffset
-        )
 
         // Re-use existing view if available, otherwise create new one
         val view = workoutPanelView ?: WorkoutPanelView(service).apply {
@@ -86,11 +80,24 @@ class WorkoutPanelManager(
             onNextStepClicked = { listener?.onNextStepClicked() }
             onPrevStepClicked = { listener?.onPrevStepClicked() }
             onResetToStepClicked = { listener?.onResetToStepClicked() }
+            background = HudGlassTiles.panelDrawable(service)
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
         }.also { workoutPanelView = it }
 
-        windowManager.addView(view, panelParams)
+        val panelHeight = computePanelHeight(view)
+        val params = OverlayHelper.createOverlayParams(
+            width = panelWidth,
+            height = panelHeight,
+            gravity = Gravity.START or Gravity.TOP,
+            x = edgeMargin,
+            y = panelYOffset
+        )
+        panelParams = params
+
+        windowManager.addView(view, params)
         state.isWorkoutPanelVisible.set(true)
-        Log.d(TAG, "Workout panel shown")
+        Log.d(TAG, "Workout panel shown height=$panelHeight")
     }
 
     /**
@@ -111,8 +118,28 @@ class WorkoutPanelManager(
                 Log.e(TAG, "Error removing workout panel: ${e.message}")
             }
         }
+        panelParams = null
         state.isWorkoutPanelVisible.set(false)
         Log.d(TAG, "Workout panel hidden")
+    }
+
+    /**
+     * Recalculate overlay height from current steps and chart visibility.
+     * Safe to call when the panel is hidden.
+     */
+    fun refreshLayout() {
+        if (!state.isWorkoutPanelVisible.get()) return
+        val view = workoutPanelView ?: return
+        val params = panelParams ?: return
+        val newHeight = computePanelHeight(view)
+        if (params.height == newHeight) return
+        params.height = newHeight
+        try {
+            windowManager.updateViewLayout(view, params)
+            Log.d(TAG, "Workout panel resized to $newHeight")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error resizing workout panel: ${e.message}")
+        }
     }
 
     /**
@@ -124,6 +151,7 @@ class WorkoutPanelManager(
             setWorkoutName(workout.name)
             setSteps(steps, phaseCounts)
         }
+        refreshLayout()
     }
 
     /**
@@ -138,6 +166,7 @@ class WorkoutPanelManager(
      */
     fun setSteps(steps: List<ExecutionStep>, phaseCounts: Triple<Int, Int, Int>? = null) {
         workoutPanelView?.setSteps(steps, phaseCounts)
+        refreshLayout()
     }
 
     /**
@@ -145,6 +174,7 @@ class WorkoutPanelManager(
      */
     fun updateState(executionState: WorkoutExecutionState) {
         workoutPanelView?.updateState(executionState)
+        refreshLayout()
     }
 
     /** Redraw pace and distance labels after the unit system changes. */
@@ -187,6 +217,30 @@ class WorkoutPanelManager(
                 Log.e(TAG, "Error removing workout panel: ${e.message}")
             }
         }
+        panelParams = null
         state.isWorkoutPanelVisible.set(false)
+    }
+
+    private fun computePanelHeight(view: WorkoutPanelView): Int {
+        val resources = service.resources
+        val panelTopOffsetFraction = resources.getFloat(R.dimen.workout_panel_top_offset_fraction)
+        val panelHeightFraction = resources.getFloat(R.dimen.workout_panel_height_fraction)
+        val chartHeightFraction = resources.getFloat(R.dimen.chart_height_fraction)
+        val edgeMargin = resources.getDimensionPixelSize(R.dimen.overlay_edge_margin)
+        val panelYOffset = OverlayHelper.calculateHeight(state.screenHeight, panelTopOffsetFraction)
+        val defaultMaxHeight = OverlayHelper.calculateHeight(state.screenHeight, panelHeightFraction)
+        val chartHeight = OverlayHelper.calculateHeight(state.screenHeight, chartHeightFraction)
+
+        val maxHeight = WorkoutPanelLayout.maxHeightPx(
+            WorkoutPanelLayout.ScreenSpec(
+                screenHeightPx = state.screenHeight,
+                panelYOffsetPx = panelYOffset,
+                chartHeightPx = chartHeight,
+                edgeMarginPx = edgeMargin,
+                defaultMaxHeightPx = defaultMaxHeight,
+                chartVisible = state.isChartVisible.get()
+            )
+        )
+        return WorkoutPanelLayout.resolvedHeightPx(view.desiredContentHeightPx(), maxHeight)
     }
 }

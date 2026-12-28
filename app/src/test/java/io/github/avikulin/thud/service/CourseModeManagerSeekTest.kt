@@ -16,6 +16,7 @@ class CourseModeManagerSeekTest {
 
     private lateinit var dao: FakeCourseDao
     private lateinit var prefs: FakeSharedPreferences
+    private lateinit var state: ServiceStateHolder
     private var runDistanceM = 0.0
     private val inclineCommands = mutableListOf<Double>()
     private lateinit var manager: CourseModeManager
@@ -25,12 +26,13 @@ class CourseModeManagerSeekTest {
     fun setUp() {
         dao = FakeCourseDao()
         prefs = FakeSharedPreferences()
+        state = ServiceStateHolder()
         runDistanceM = 0.0
         inclineCommands.clear()
         stateChangedCount = 0
         manager = CourseModeManager(
             prefs = prefs,
-            state = ServiceStateHolder(),
+            state = state,
             repository = CourseRepository(dao),
             setTreadmillIncline = { percent ->
                 inclineCommands.add(percent)
@@ -125,6 +127,7 @@ class CourseModeManagerSeekTest {
     fun seekCommandsAutoInclineAtTheDroppedInGradeWhenEnabled() = runBlocking {
         val course = insertClimbCourse(id = 1L)
         manager.selectCourse(course.id)
+        state.currentSpeedKph = 10.0
         manager.setAutoIncline(true)
         inclineCommands.clear()
 
@@ -135,6 +138,34 @@ class CourseModeManagerSeekTest {
         val expected = CourseGeometry.gradeAt(manager.snapshot().track!!, dropInM)
         assertTrue(
             "commanded ${inclineCommands.last()} should follow climb grade $expected",
+            inclineCommands.last() > 1.0
+        )
+    }
+
+    @Test
+    fun seekWhileBeltStoppedUpdatesPositionThenCommandsGradeWhenBeltStarts() = runBlocking {
+        val course = insertClimbCourse(id = 1L)
+        manager.selectCourse(course.id)
+        state.currentSpeedKph = 0.0
+        manager.setAutoIncline(true)
+        inclineCommands.clear()
+
+        val dropInM = manager.snapshot().track!!.totalDistanceM * 0.75
+        manager.seekToCourseDistance(dropInM)
+
+        assertEquals(dropInM, manager.snapshot().distanceM, 1.0)
+        assertTrue(
+            "stopped belt must not receive an incline command on drop-in, got $inclineCommands",
+            inclineCommands.isEmpty()
+        )
+
+        state.currentSpeedKph = 10.0
+        manager.tick()
+
+        assertTrue("expected incline command once the belt starts", inclineCommands.isNotEmpty())
+        val expected = CourseGeometry.gradeAt(manager.snapshot().track!!, dropInM)
+        assertTrue(
+            "commanded ${inclineCommands.last()} should follow dropped-in grade $expected",
             inclineCommands.last() > 1.0
         )
     }
