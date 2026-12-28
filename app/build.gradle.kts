@@ -37,8 +37,8 @@ android {
         applicationId = "io.github.avikulin.thud"
         minSdk = 33
         targetSdk = 35 
-        versionCode = 4
-        versionName = "0.9"
+        versionCode = 5
+        versionName = "0.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
