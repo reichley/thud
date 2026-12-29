@@ -54,7 +54,11 @@ data class EnginePersistenceState(
     val hasReachedTargetIncline: Boolean = false,
     val currentProgressionBaseSpeed: Double = 0.0,
     val adjustmentScope: AdjustmentScope = AdjustmentScope.ALL_STEPS,
-    val stepCoefficients: Map<String, Pair<Double, Double>>? = null
+    val stepCoefficients: Map<String, Pair<Double, Double>>? = null,
+    val manualSpeedCoefficient: Double? = null,
+    val manualInclineOffset: Double? = null,
+    val manualSpeedByKind: Map<String, Double>? = null,
+    val manualInclineByKind: Map<String, Double>? = null
 )
 
 /**
@@ -335,6 +339,18 @@ class RunPersistenceManager(
                 }
                 put("scm", scm)
             }
+            state.manualSpeedCoefficient?.let { put("msc", it) }
+            state.manualInclineOffset?.let { put("mio", it) }
+            if (!state.manualSpeedByKind.isNullOrEmpty()) {
+                val obj = JSONObject()
+                state.manualSpeedByKind.forEach { (key, value) -> obj.put(key, value) }
+                put("msk", obj)
+            }
+            if (!state.manualInclineByKind.isNullOrEmpty()) {
+                val obj = JSONObject()
+                state.manualInclineByKind.forEach { (key, value) -> obj.put(key, value) }
+                put("mik", obj)
+            }
         }
     }
 
@@ -465,8 +481,20 @@ class RunPersistenceManager(
             hasReachedTargetIncline = json.optBoolean("hrti", false),
             currentProgressionBaseSpeed = json.optDouble("cpbs", 0.0),
             adjustmentScope = adjustmentScope,
-            stepCoefficients = stepCoefficients
+            stepCoefficients = stepCoefficients,
+            manualSpeedCoefficient = if (json.has("msc")) json.getDouble("msc") else null,
+            manualInclineOffset = if (json.has("mio")) json.getDouble("mio") else null,
+            manualSpeedByKind = readDoubleMap(json, "msk"),
+            manualInclineByKind = readDoubleMap(json, "mik")
         )
+    }
+
+    private fun readDoubleMap(json: JSONObject, key: String): Map<String, Double>? {
+        if (!json.has(key)) return null
+        val obj = json.getJSONObject(key)
+        val map = mutableMapOf<String, Double>()
+        obj.keys().forEach { entry -> map[entry] = obj.getDouble(entry) }
+        return map.ifEmpty { null }
     }
 
     private fun deserializeAdjustmentControllerState(json: JSONObject): AdjustmentControllerState {

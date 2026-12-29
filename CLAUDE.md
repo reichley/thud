@@ -248,7 +248,9 @@ AdjustmentController is stateless for values — WorkoutExecutionEngine owns coe
 `ServiceStateHolder.hrZone2Start..hrZone5Start` and `powerZone2Start..powerZone5Start` are **cached** (not computed on access). After writing `userLthrBpm`, `userFtpWatts`, or any `hrZone*StartPercent` / `powerZone*StartPercent`, you **MUST** call `invalidateHrZoneCaches()` / `invalidatePowerZoneCaches()`. Currently only `SettingsManager` writes these (loadSettings + save callback).
 
 ### ⚠️ Adjustment Scope (Per-Workout Setting) ⚠️
-`Workout.adjustmentScope`: `ALL_STEPS` (default, coefficients global within phase) or `ONE_STEP` (per-step coefficient map keyed by `stepIdentityKey`, saved/loaded on step transitions; repeat children share keys across iterations e.g. `r0_c0`).
+`Workout.adjustmentScope`: `ALL_STEPS` (default) or `ONE_STEP` (per-step map keyed by `stepIdentityKey`; repeat children share keys across iterations e.g. `r0_c0`).
+
+**Carry-over rules:** HR/power auto-adjust changes the current step only. A later step never starts above or below its plan because of auto-adjust. A manual speed/incline change may carry to later steps of the same `StepType` under `ALL_STEPS`, and to the same identity key under `ONE_STEP`. Warm-up, run, recover, rest, and cooldown do not share manual carry-over. Moving from a `WARMUP` step to a non-warmup step, or from a non-cooldown step to a `COOLDOWN` step, resets adjustments for imported workouts as well as attached default phases.
 
 **Phase boundaries always clear the map** (warmup→main, main→cooldown) regardless of scope.
 
