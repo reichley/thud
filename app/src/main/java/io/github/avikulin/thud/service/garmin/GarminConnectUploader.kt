@@ -52,111 +52,40 @@ class GarminConnectUploader(private val context: Context) {
         }
 
         // Keys for encrypted storage
-        private const val KEY_OAUTH1_TOKEN = "oauth1_token"
-        private const val KEY_OAUTH1_SECRET = "oauth1_secret"
-        private const val KEY_OAUTH2_TOKEN = "oauth2_token"
-        private const val KEY_OAUTH2_EXPIRES_AT = "oauth2_expires_at"
-        private const val KEY_WEB_SESSION_COOKIES = "web_session_cookies"
-
-        /** Legacy prefs name (pre-profile). Used for migration only. */
-        private const val LEGACY_PREFS_NAME = "GarminConnectTokens"
+        internal const val KEY_OAUTH1_TOKEN = "oauth1_token"
+        internal const val KEY_OAUTH1_SECRET = "oauth1_secret"
+        internal const val KEY_OAUTH2_TOKEN = "oauth2_token"
+        internal const val KEY_OAUTH2_EXPIRES_AT = "oauth2_expires_at"
+        internal const val KEY_WEB_SESSION_COOKIES = "web_session_cookies"
 
         /**
          * Migrate OAuth tokens from legacy (non-profile) EncryptedSharedPreferences
-         * to the current profile-specific prefs. Called once on first startup after
-         * profile migration. Safe to call multiple times (no-op if legacy is empty).
+         * to the current profile-specific prefs. Safe to call on every startup.
          *
          * Must be called AFTER updatePrefsName() and BEFORE constructing GarminConnectUploader,
          * because the lazy encryptedPrefs captures PREFS_NAME at init time.
          */
         fun migrateFromLegacy(context: Context) {
-            if (PREFS_NAME == LEGACY_PREFS_NAME) return // No migration needed (same name)
-
-            // Check if legacy file exists on disk
-            val sharedPrefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
-            val legacyFile = File(sharedPrefsDir, "$LEGACY_PREFS_NAME.xml")
-            // Also check for a file that was incorrectly renamed by old migration code
-            val renamedFile = File(sharedPrefsDir, "$PREFS_NAME.xml")
-
-            if (!legacyFile.exists() && !renamedFile.exists()) return // Nothing to migrate
+            if (PREFS_NAME == GarminTokenMigration.LEGACY_PREFS_NAME) return
 
             try {
+                val sharedPrefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
                 val masterKey = MasterKey.Builder(context)
                     .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                     .build()
-
-                // Check if new prefs already have tokens (previous migration succeeded
-                // but legacy cleanup failed — e.g., EncryptedSharedPreferences corruption).
-                // In that case, just clean up the legacy file and return.
-                val newPrefs = EncryptedSharedPreferences.create(
-                    context,
-                    PREFS_NAME,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                )
-                if (!newPrefs.getString(KEY_OAUTH1_TOKEN, null).isNullOrEmpty()) {
-                    Log.d(TAG, "New prefs already have tokens — cleaning up legacy file")
-                    deleteLegacyFiles(legacyFile, renamedFile)
-                    return
+                val store = FileGarminTokenStore(sharedPrefsDir) { prefsName ->
+                    EncryptedSharedPreferences.create(
+                        context,
+                        prefsName,
+                        masterKey,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                    )
                 }
-
-                // If old migration code renamed the file, undo the rename first
-                // so EncryptedSharedPreferences can open it with the original name
-                if (!legacyFile.exists() && renamedFile.exists()) {
-                    renamedFile.renameTo(legacyFile)
-                    Log.d(TAG, "Restored incorrectly renamed Garmin prefs file")
-                }
-
-                // Open legacy prefs with the original name
-                val legacyPrefs = EncryptedSharedPreferences.create(
-                    context,
-                    LEGACY_PREFS_NAME,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                )
-
-                val oauth1Token = legacyPrefs.getString(KEY_OAUTH1_TOKEN, null)
-                if (oauth1Token.isNullOrEmpty()) {
-                    Log.d(TAG, "Legacy Garmin prefs exist but have no tokens — cleaning up")
-                    deleteLegacyFiles(legacyFile, renamedFile)
-                    return
-                }
-
-                // Read all tokens from legacy
-                val oauth1Secret = legacyPrefs.getString(KEY_OAUTH1_SECRET, null)
-                val oauth2Token = legacyPrefs.getString(KEY_OAUTH2_TOKEN, null)
-                val oauth2ExpiresAt = legacyPrefs.getLong(KEY_OAUTH2_EXPIRES_AT, 0)
-                val webCookies = legacyPrefs.getString(KEY_WEB_SESSION_COOKIES, null)
-
-                // Write to new profile-specific prefs
-                newPrefs.edit().apply {
-                    putString(KEY_OAUTH1_TOKEN, oauth1Token)
-                    if (oauth1Secret != null) putString(KEY_OAUTH1_SECRET, oauth1Secret)
-                    if (oauth2Token != null) putString(KEY_OAUTH2_TOKEN, oauth2Token)
-                    if (oauth2ExpiresAt != 0L) putLong(KEY_OAUTH2_EXPIRES_AT, oauth2ExpiresAt)
-                    if (webCookies != null) putString(KEY_WEB_SESSION_COOKIES, webCookies)
-                    apply()
-                }
-
-                // Delete legacy files — clear().apply() is unreliable on corrupted
-                // EncryptedSharedPreferences, so just remove the files directly.
-                deleteLegacyFiles(legacyFile, renamedFile)
-
-                Log.i(TAG, "Migrated Garmin tokens from '$LEGACY_PREFS_NAME' to '$PREFS_NAME'")
+                GarminTokenMigration.migrate(PREFS_NAME, store)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to migrate Garmin tokens: ${e.message}", e)
             }
-        }
-
-        /**
-         * Delete legacy Garmin token files from disk.
-         * Safer than EncryptedSharedPreferences.clear() which can fail on corrupted keys.
-         */
-        private fun deleteLegacyFiles(legacyFile: File, renamedFile: File) {
-            if (legacyFile.exists()) legacyFile.delete()
-            if (renamedFile.exists()) renamedFile.delete()
         }
 
         // Consumer key/secret source
