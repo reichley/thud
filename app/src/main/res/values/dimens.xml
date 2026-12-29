@@ -249,6 +249,9 @@
     <dimen name="course_control_button_height">40dp</dimen>
     <dimen name="course_control_button_margin">3dp</dimen>
     <dimen name="course_picker_row_padding">12dp</dimen>
+    <dimen name="course_picker_row_min_height">56dp</dimen>
+    <dimen name="course_picker_delete_min_width">96dp</dimen>
+    <dimen name="course_picker_delete_min_height">48dp</dimen>
 
     <!-- ==================== Remote Control Config ==================== -->
 
