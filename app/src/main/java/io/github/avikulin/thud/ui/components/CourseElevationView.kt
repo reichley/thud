@@ -24,10 +24,6 @@ class CourseElevationView @JvmOverloads constructor(
 
     var onSeekCourseDistance: ((Double) -> Unit)? = null
 
-    private val backgroundPaint = Paint().apply {
-        color = ContextCompat.getColor(context, R.color.chart_background)
-        style = Paint.Style.FILL
-    }
     private val remainingFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.course_elevation_remaining)
         style = Paint.Style.FILL
@@ -110,7 +106,6 @@ class CourseElevationView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
         val current = track
         if (current == null || current.points.size < 2) {
             canvas.drawText(
