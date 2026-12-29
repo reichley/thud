@@ -45,7 +45,9 @@ class WorkoutPanelManager(
     private val refreshRunnable = object : Runnable {
         override fun run() {
             getWorkoutState?.invoke()?.let { state ->
+                applyAdjustmentDisplay()
                 workoutPanelView?.updateState(state)
+                refreshLayout()
             }
             refreshHandler.postDelayed(this, REFRESH_INTERVAL_MS)
         }
@@ -53,6 +55,9 @@ class WorkoutPanelManager(
 
     // Callback to get current workout state for refresh
     var getWorkoutState: (() -> WorkoutExecutionState?)? = null
+
+    /** Speed coefficient, incline offset, and current belt pace for the detail lines. */
+    var getAdjustmentDisplay: (() -> Triple<Double, Double, Double>)? = null
 
     val isVisible: Boolean
         get() = state.isWorkoutPanelVisible.get()
@@ -173,8 +178,14 @@ class WorkoutPanelManager(
      * Update panel state.
      */
     fun updateState(executionState: WorkoutExecutionState) {
+        applyAdjustmentDisplay()
         workoutPanelView?.updateState(executionState)
         refreshLayout()
+    }
+
+    private fun applyAdjustmentDisplay() {
+        val display = getAdjustmentDisplay?.invoke() ?: return
+        workoutPanelView?.setAdjustmentDisplay(display.first, display.second, display.third)
     }
 
     /** Redraw pace and distance labels after the unit system changes. */

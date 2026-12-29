@@ -50,6 +50,9 @@ class WorkoutPanelView(context: Context) : View(context) {
     private val goTextHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var isHrAdjustmentActive: Boolean = false
     private var hrAdjustmentDirection: String? = null
+    private var speedAdjustmentCoefficient: Double = 1.0
+    private var inclineAdjustmentOffset: Double = 0.0
+    private var currentPaceKph: Double = 0.0
     private var isWorkoutLoaded: Boolean = false
     private var stepListScrollY: Float = 0f
     private var pendingAutoScrollToCurrent: Boolean = false
@@ -62,6 +65,19 @@ class WorkoutPanelView(context: Context) : View(context) {
 
     /** Lactate Threshold HR for converting percentages to BPM. */
     var userLthrBpm: Int = 170
+
+    /** Live adjustment and belt pace used only for the current-step detail lines. */
+    fun setAdjustmentDisplay(
+        speedCoefficient: Double,
+        inclineOffset: Double,
+        currentPaceKph: Double
+    ) {
+        this.speedAdjustmentCoefficient = speedCoefficient
+        this.inclineAdjustmentOffset = inclineOffset
+        if (currentPaceKph > 0.0) {
+            this.currentPaceKph = currentPaceKph
+        }
+    }
 
     // Audio for countdown beeps - pre-generated 4-second sequence (3-2-1-GO)
     private val sampleRate = 44100
@@ -247,6 +263,9 @@ class WorkoutPanelView(context: Context) : View(context) {
                 isPaused = false
                 isHrAdjustmentActive = state.isHrAdjustmentActive
                 hrAdjustmentDirection = state.hrAdjustmentDirection
+                if (state.currentPaceKph > 0.0) {
+                    currentPaceKph = state.currentPaceKph
+                }
 
                 // Countdown shown in last 3 seconds before step ends (3-2-1-GO pattern)
                 val newCountdown = state.countdownSeconds ?: 0
@@ -411,7 +430,12 @@ class WorkoutPanelView(context: Context) : View(context) {
         height += titleTextSize + stepItemMargin  // Step name
         height += stepDetailTextSize + stepItemMargin  // Pace/incline
 
-        if (step.hasHrTarget) {
+        val detail = currentDetailLines(step)
+        if (detail.showPlannedPace || detail.showPlannedIncline) {
+            height += stepDetailTextSize + stepItemMargin  // Plan line when it differs
+        }
+
+        if (detail.showHrLine) {
             height += stepDetailTextSize + stepItemMargin  // HR target
         }
 
@@ -667,28 +691,42 @@ class WorkoutPanelView(context: Context) : View(context) {
         titlePaint.color = textPrimary
         yOffset += titleTextSize + stepItemMargin
 
-        // Pace and incline
-        val paceText = PaceConverter.formatPaceFromSpeed(step.paceTargetKph) + Units.paceSuffix()
-        val inclineText = context.getString(R.string.workout_panel_incline_detail, step.inclineTargetPercent)
+        // Pace and incline in effect for this step
+        val detail = currentDetailLines(step)
         stepDetailPaint.color = textLabel
         canvas.drawText(
-            context.getString(R.string.workout_panel_pace_incline, paceText, inclineText),
+            context.getString(R.string.workout_panel_pace_incline, detail.paceText, detail.inclineText),
             panelPadding.toFloat(),
             yOffset + stepDetailTextSize,
             stepDetailPaint
         )
         yOffset += stepDetailTextSize + stepItemMargin
 
+        if (detail.showPlannedPace || detail.showPlannedIncline) {
+            val plannedPace = if (detail.showPlannedPace) detail.plannedPaceText else detail.paceText
+            val plannedIncline = if (detail.showPlannedIncline) detail.plannedInclineText else detail.inclineText
+            canvas.drawText(
+                context.getString(R.string.workout_panel_plan_detail, plannedPace, plannedIncline),
+                panelPadding.toFloat(),
+                yOffset + stepDetailTextSize,
+                stepDetailPaint
+            )
+            yOffset += stepDetailTextSize + stepItemMargin
+        }
+
         // HR target if configured
-        if (step.hasHrTarget) {
-            val hrMinBpm = step.getHrTargetMinBpm(userLthrBpm)
-            val hrMaxBpm = step.getHrTargetMaxBpm(userLthrBpm)
-            val hrText = context.getString(R.string.workout_panel_hr_target_detail, hrMinBpm, hrMaxBpm)
-            if (isHrAdjustmentActive) {
+        if (detail.showHrLine) {
+            val hrText = context.getString(
+                R.string.workout_panel_hr_target_detail,
+                detail.hrMinBpm,
+                detail.hrMaxBpm
+            )
+            val relationText = planRelationText(detail.planRelation)
+            if (relationText != null || isHrAdjustmentActive) {
                 stepDetailPaint.color = hrWarningColor
-                val adjText = hrAdjustmentDirection?.let { " ($it)" } ?: ""
+                val suffix = relationText?.let { " ($it)" } ?: ""
                 canvas.drawText(
-                    hrText + adjText,
+                    hrText + suffix,
                     panelPadding.toFloat(),
                     yOffset + stepDetailTextSize,
                     stepDetailPaint
@@ -737,7 +775,7 @@ class WorkoutPanelView(context: Context) : View(context) {
         yOffset += progressBarHeight + stepItemMargin
 
         // Progress text
-        val progressText = formatProgressText(step)
+        val progressText = WorkoutPanelStepDetail.progressText(step, stepElapsedMs, stepDistanceMeters)
         stepDetailPaint.color = textPrimary
         canvas.drawText(progressText, panelPadding.toFloat(), yOffset + stepDetailTextSize, stepDetailPaint)
         yOffset += stepDetailTextSize
@@ -928,20 +966,27 @@ class WorkoutPanelView(context: Context) : View(context) {
         }
     }
 
-    private fun formatProgressText(step: ExecutionStep): String {
-        return when (step.durationType) {
-            DurationType.TIME -> {
-                val elapsed = PaceConverter.formatDuration((stepElapsedMs / 1000).toInt())
-                val total = step.durationSeconds?.let { PaceConverter.formatDuration(it) } ?: "--:--"
-                "$elapsed / $total"
-            }
-            DurationType.DISTANCE -> {
-                val elapsed = PaceConverter.formatDistance(stepDistanceMeters.toInt())
-                val total = step.durationMeters?.let { PaceConverter.formatDistance(it) } ?: Units.missingDistance()
-                "$elapsed / $total"
-            }
+    private fun currentDetailLines(step: ExecutionStep): WorkoutPanelStepDetail.Lines =
+        WorkoutPanelStepDetail.forStep(
+            step = step,
+            speedCoefficient = speedAdjustmentCoefficient,
+            inclineOffset = inclineAdjustmentOffset,
+            currentPaceKph = currentPaceKph,
+            lthrBpm = userLthrBpm
+        )
+
+    private fun planRelationText(relation: WorkoutPanelStepDetail.PlanRelation): String? =
+        when (relation) {
+            WorkoutPanelStepDetail.PlanRelation.SPEED_ABOVE ->
+                context.getString(R.string.workout_panel_speed_above_plan)
+            WorkoutPanelStepDetail.PlanRelation.SPEED_BELOW ->
+                context.getString(R.string.workout_panel_speed_below_plan)
+            WorkoutPanelStepDetail.PlanRelation.INCLINE_ABOVE ->
+                context.getString(R.string.workout_panel_incline_above_plan)
+            WorkoutPanelStepDetail.PlanRelation.INCLINE_BELOW ->
+                context.getString(R.string.workout_panel_incline_below_plan)
+            WorkoutPanelStepDetail.PlanRelation.NONE -> null
         }
-    }
 
     // ==================== Touch Handling ====================
 

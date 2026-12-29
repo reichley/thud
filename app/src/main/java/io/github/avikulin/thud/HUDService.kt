@@ -480,6 +480,17 @@ class HUDService : Service(),
         workoutPanelManager = WorkoutPanelManager(this, windowManager, state)
         workoutPanelManager.listener = this
         workoutPanelManager.getWorkoutState = { workoutEngineManager.getState() }
+        workoutPanelManager.getAdjustmentDisplay = {
+            val currentPace = when (val engineState = workoutEngineManager.getState()) {
+                is WorkoutExecutionState.Running -> engineState.currentPaceKph
+                else -> 0.0
+            }
+            Triple(
+                workoutEngineManager.getSpeedAdjustmentCoefficient(),
+                workoutEngineManager.getInclineAdjustmentOffset(),
+                currentPace
+            )
+        }
         chartManager.onVisibilityChanged = { workoutPanelManager.refreshLayout() }
 
         popupManager = PopupManager(
@@ -3264,6 +3275,7 @@ class HUDService : Service(),
                 val updatedSteps = workoutEngineManager.getExecutionSteps()
                 val segments = workoutEngineManager.convertToPlannedSegments(updatedSteps)
                 chartManager.setPlannedSegments(segments)
+                workoutPanelManager.setSteps(updatedSteps, workoutEngineManager.getPhaseCounts())
                 // Persist the state
                 persistCurrentRunState()
             }
