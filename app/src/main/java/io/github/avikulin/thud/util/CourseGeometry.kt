@@ -158,12 +158,25 @@ object CourseGeometry {
     }
 
     fun upcomingGrade(track: CourseTrack, distanceM: Double): Double {
-        val ahead = (distanceM + UPCOMING_LOOKAHEAD_M).coerceAtMost(track.totalDistanceM)
+        val ahead = wrapDistanceM(distanceM + UPCOMING_LOOKAHEAD_M, track.totalDistanceM)
         return gradeAt(track, ahead)
     }
 
     fun remainingDistanceM(track: CourseTrack, distanceM: Double): Double {
         return (track.totalDistanceM - distanceM.coerceAtLeast(0.0)).coerceAtLeast(0.0)
+    }
+
+    /**
+     * Map a raw course distance onto the loaded track, wrapping past each
+     * finish back to the start of the next lap. Exact positive multiples of
+     * [totalDistanceM] stay at the finish so drop-in at the end of the profile
+     * still lands there. Negative distances clamp to the start.
+     */
+    fun wrapDistanceM(distanceM: Double, totalDistanceM: Double): Double {
+        if (totalDistanceM <= 0.0) return 0.0
+        if (distanceM <= 0.0) return 0.0
+        val remainder = distanceM % totalDistanceM
+        return if (remainder == 0.0) totalDistanceM else remainder
     }
 
     private fun interpolateMissingElevation(raw: List<GpxParser.RawPoint>): DoubleArray {
