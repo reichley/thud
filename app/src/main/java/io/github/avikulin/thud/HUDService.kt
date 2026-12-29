@@ -56,6 +56,7 @@ import io.github.avikulin.thud.service.SettingsManager
 import io.github.avikulin.thud.service.TelemetryManager
 import io.github.avikulin.thud.service.WorkoutEngineManager
 import io.github.avikulin.thud.service.WorkoutPanelManager
+import io.github.avikulin.thud.ui.panel.WorkoutPanelStop
 import io.github.avikulin.thud.service.WorkoutRecorder
 import io.github.avikulin.thud.service.StrydManager
 import io.github.avikulin.thud.service.TymewearManager
@@ -235,6 +236,7 @@ class HUDService : Service(),
     private lateinit var courseModeManager: CourseModeManager
     private lateinit var coursePickerDialogManager: CoursePickerDialogManager
     private lateinit var workoutPanelManager: WorkoutPanelManager
+    private val workoutPanelStopTapGate = WorkoutPanelStop.TapGate()
     private lateinit var popupManager: PopupManager
     private lateinit var hrSensorManager: HrSensorManager
     private lateinit var workoutEngineManager: WorkoutEngineManager
@@ -3168,6 +3170,63 @@ class HUDService : Service(),
         } else {
             // When running, reset to step's base targets (undo manual adjustments)
             workoutEngineManager.applyCurrentStepTargets()
+        }
+    }
+
+    /**
+     * Panel Stop follows the console double-stop path via GlassOS state changes:
+     * running → pause (belt stops, workout can be resumed);
+     * paused → stop (run ends, snapshot, FIT export).
+     * Does not start the belt or send speed/incline commands.
+     */
+    override fun onStopClicked() {
+        val engineState = workoutEngineManager.getState()
+        val workoutRunning = engineState is WorkoutExecutionState.Running
+        val workoutPaused = engineState is WorkoutExecutionState.Paused
+        if (!WorkoutPanelStop.isEnabled(workoutRunning, workoutPaused)) {
+            Log.d(TAG, "Panel Stop ignored - workout is not running or paused")
+            return
+        }
+        if (!workoutPanelStopTapGate.tryBegin()) {
+            Log.d(TAG, "Panel Stop ignored - command already in flight")
+            return
+        }
+
+        val belt = when (state.treadmillWorkoutState) {
+            WorkoutState.WORKOUT_STATE_RUNNING -> WorkoutPanelStop.Belt.RUNNING
+            WorkoutState.WORKOUT_STATE_PAUSED -> WorkoutPanelStop.Belt.PAUSED
+            else -> WorkoutPanelStop.Belt.IDLE_OR_OTHER
+        }
+        val command = WorkoutPanelStop.commandFor(belt, workoutRunning, workoutPaused)
+        if (command == WorkoutPanelStop.Command.NONE) {
+            workoutPanelStopTapGate.end()
+            Log.w(TAG, "Panel Stop found no belt command (belt=$belt, engine=$engineState)")
+            Toast.makeText(this, R.string.toast_workout_stop_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                val result = WorkoutPanelStop.execute(
+                    command = command,
+                    pauseBelt = { telemetryManager.pauseTreadmill() },
+                    endWorkout = { telemetryManager.stopTreadmill() }
+                )
+                if (result == WorkoutPanelStop.Result.FAILED) {
+                    Log.e(TAG, "Panel Stop command failed: $command")
+                    mainHandler.post {
+                        Toast.makeText(
+                            this@HUDService,
+                            R.string.toast_workout_stop_failed,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    Log.d(TAG, "Panel Stop command succeeded: $command")
+                }
+            } finally {
+                workoutPanelStopTapGate.end()
+            }
         }
     }
 

@@ -30,6 +30,52 @@ object WorkoutPanelLayout {
         return buttonHeight + panelPaddingPx.coerceAtLeast(0) * 2
     }
 
+    data class ButtonSlot(val left: Float, val right: Float) {
+        val width: Float get() = (right - left).coerceAtLeast(0f)
+    }
+
+    data class ControlButtonRow(
+        val prev: ButtonSlot,
+        val stop: ButtonSlot,
+        val reset: ButtonSlot,
+        val next: ButtonSlot
+    )
+
+    /**
+     * Four equal-width controls: Prev, Stop, Reset/Play, Next.
+     * Stop sits between Prev and Next, with a wider gap on both sides so a
+     * reach for Prev or Next is less likely to land on Stop.
+     */
+    fun controlButtonRow(
+        panelWidthPx: Int,
+        panelPaddingPx: Int,
+        buttonMarginPx: Int,
+        stopGapPx: Int
+    ): ControlButtonRow {
+        val padding = panelPaddingPx.coerceAtLeast(0).toFloat()
+        val margin = buttonMarginPx.coerceAtLeast(0).toFloat()
+        val stopGap = stopGapPx.coerceAtLeast(buttonMarginPx.coerceAtLeast(0)).toFloat()
+        val width = panelWidthPx.coerceAtLeast(0).toFloat()
+        val gaps = stopGap + stopGap + margin
+        val available = (width - 2f * padding - gaps).coerceAtLeast(0f)
+        val buttonWidth = available / 4f
+
+        val prevLeft = padding
+        val prevRight = prevLeft + buttonWidth
+        val stopLeft = prevRight + stopGap
+        val stopRight = stopLeft + buttonWidth
+        val resetLeft = stopRight + stopGap
+        val resetRight = resetLeft + buttonWidth
+        val nextLeft = resetRight + margin
+        val nextRight = nextLeft + buttonWidth
+        return ControlButtonRow(
+            prev = ButtonSlot(prevLeft, prevRight),
+            stop = ButtonSlot(stopLeft, stopRight),
+            reset = ButtonSlot(resetLeft, resetRight),
+            next = ButtonSlot(nextLeft, nextRight)
+        )
+    }
+
     fun stepListHeightPx(stepCount: Int, stepItemHeightPx: Int, stepItemMarginPx: Int): Int {
         val steps = stepCount.coerceAtLeast(0)
         if (steps == 0) return 0
