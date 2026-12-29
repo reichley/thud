@@ -73,6 +73,7 @@ class WorkoutPanelView(context: Context) : View(context) {
     var onNextStepClicked: (() -> Unit)? = null
     var onPrevStepClicked: (() -> Unit)? = null
     var onResetToStepClicked: (() -> Unit)? = null
+    var onStopClicked: (() -> Unit)? = null
 
     // ==================== Dimensions (from resources) ====================
 
@@ -83,6 +84,7 @@ class WorkoutPanelView(context: Context) : View(context) {
     private val stepIndicatorSize = resources.getDimensionPixelSize(R.dimen.step_indicator_size)
     private val controlButtonSize = resources.getDimensionPixelSize(R.dimen.control_button_size)
     private val controlButtonMargin = resources.getDimensionPixelSize(R.dimen.control_button_margin)
+    private val controlButtonStopGap = resources.getDimensionPixelSize(R.dimen.control_button_stop_gap)
     private val progressBarHeight = resources.getDimensionPixelSize(R.dimen.progress_bar_height)
     private val progressBarCornerRadius = resources.getDimensionPixelSize(R.dimen.progress_bar_corner_radius).toFloat()
 
@@ -113,6 +115,7 @@ class WorkoutPanelView(context: Context) : View(context) {
     private val btnPrevText = context.getString(R.string.btn_prev)
     private val btnPlayText = context.getString(R.string.btn_play)
     private val btnResetToStepText = context.getString(R.string.btn_reset_to_step)
+    private val btnStopText = context.getString(R.string.btn_stop)
     private val btnNextText = context.getString(R.string.btn_next)
     private val openStepIndicatorText = context.getString(R.string.workout_panel_open_step_indicator)
     private val pausedText = context.getString(R.string.workout_panel_paused)
@@ -445,31 +448,28 @@ class WorkoutPanelView(context: Context) : View(context) {
     }
 
     private fun drawControlButtons(canvas: Canvas) {
-        // Buttons are enabled only when running or paused
+        // Step buttons stay enabled while running or paused. Stop uses the same
+        // rule so a paused workout can still be ended with a second tap.
         val buttonsEnabled = isRunning || isPaused
+        val stopEnabled = WorkoutPanelStop.isEnabled(isRunning, isPaused)
 
         // Button dimensions - 50% taller than default
         val buttonHeight = (controlButtonSize * 1.5f).toInt()
         val buttonY = height - panelPadding - buttonHeight.toFloat()
+        val row = WorkoutPanelLayout.controlButtonRow(
+            panelWidthPx = width,
+            panelPaddingPx = panelPadding,
+            buttonMarginPx = controlButtonMargin,
+            stopGapPx = controlButtonStopGap
+        )
 
-        // 3 buttons evenly distributed across full width (removed play/pause and stop - use physical buttons)
-        val numButtons = 3
-        val totalWidth = width - 2 * panelPadding
-        val buttonWidth = (totalWidth - (numButtons - 1) * controlButtonMargin) / numButtons
+        drawControlButton(canvas, row.prev.left, buttonY, "prev", btnPrevText, row.prev.width, buttonHeight.toFloat(), buttonsEnabled)
+        drawControlButton(canvas, row.stop.left, buttonY, "stop", btnStopText, row.stop.width, buttonHeight.toFloat(), stopEnabled)
 
-        var buttonX = panelPadding.toFloat()
-
-        // Prev button
-        drawControlButton(canvas, buttonX, buttonY, "prev", btnPrevText, buttonWidth.toFloat(), buttonHeight.toFloat(), buttonsEnabled)
-        buttonX += buttonWidth + controlButtonMargin
-
-        // Center button: Play when paused, Reset to Step when running
+        // Reset/Play stays between Stop and Next: Play when paused, Reset to Step when running
         val centerIcon = if (isPaused) btnPlayText else btnResetToStepText
-        drawControlButton(canvas, buttonX, buttonY, "resetToStep", centerIcon, buttonWidth.toFloat(), buttonHeight.toFloat(), buttonsEnabled)
-        buttonX += buttonWidth + controlButtonMargin
-
-        // Next button
-        drawControlButton(canvas, buttonX, buttonY, "next", btnNextText, buttonWidth.toFloat(), buttonHeight.toFloat(), buttonsEnabled)
+        drawControlButton(canvas, row.reset.left, buttonY, "resetToStep", centerIcon, row.reset.width, buttonHeight.toFloat(), buttonsEnabled)
+        drawControlButton(canvas, row.next.left, buttonY, "next", btnNextText, row.next.width, buttonHeight.toFloat(), buttonsEnabled)
     }
 
     private fun drawControlButton(canvas: Canvas, x: Float, y: Float, id: String, icon: String, buttonWidth: Float, buttonHeight: Float, enabled: Boolean = true) {
@@ -1004,6 +1004,15 @@ class WorkoutPanelView(context: Context) : View(context) {
         buttonBounds["resetToStep"]?.let {
             if (it.contains(x, y)) {
                 onResetToStepClicked?.invoke()
+                return
+            }
+        }
+
+        if (WorkoutPanelStop.isEnabled(isRunning, isPaused)) {
+            buttonBounds["stop"]?.let {
+                if (it.contains(x, y)) {
+                    onStopClicked?.invoke()
+                }
             }
         }
     }

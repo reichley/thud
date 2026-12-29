@@ -456,6 +456,7 @@
     <string name="btn_discard">Discard</string>
     <string name="toast_run_resumed">Run resumed</string>
     <string name="toast_run_resume_failed">Failed to resume run</string>
+    <string name="toast_workout_stop_failed">Failed to stop workout</string>
 
     <!-- ==================== Certificate Error Dialog ==================== -->
     <string name="certs_error_dialog_title">Certificates Not Found</string>

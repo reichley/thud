@@ -184,4 +184,52 @@ class WorkoutPanelLayoutTest {
         val withDetail = content(stepCount = 4, detailHeight = 80)
         assertEquals(withoutDetail + 80, withDetail)
     }
+
+    @Test
+    fun stopSitsBetweenPreviousAndNext() {
+        val row = controlRow()
+        assertTrue(row.prev.right <= row.stop.left)
+        assertTrue(row.stop.right <= row.reset.left)
+        assertTrue(row.reset.right <= row.next.left)
+        assertEquals(padding.toFloat(), row.prev.left, 0.01f)
+        assertEquals((panelWidth - padding).toFloat(), row.next.right, 0.01f)
+    }
+
+    @Test
+    fun stopHasExtraGapSoPreviousAndNextAreHarderToHitByAccident() {
+        val row = controlRow()
+        val prevToStop = row.stop.left - row.prev.right
+        val stopToReset = row.reset.left - row.stop.right
+        val resetToNext = row.next.left - row.reset.right
+        assertEquals(stopGap.toFloat(), prevToStop, 0.01f)
+        assertEquals(stopGap.toFloat(), stopToReset, 0.01f)
+        assertEquals(buttonMargin.toFloat(), resetToNext, 0.01f)
+        assertTrue(prevToStop > resetToNext)
+        assertTrue(stopToReset > resetToNext)
+    }
+
+    @Test
+    fun fourControlButtonsStayWideEnoughToHitOnTheConsolePanel() {
+        val row = controlRow()
+        val minHitWidth = 48f
+        assertTrue(row.prev.width >= minHitWidth)
+        assertTrue(row.stop.width >= minHitWidth)
+        assertTrue(row.reset.width >= minHitWidth)
+        assertTrue(row.next.width >= minHitWidth)
+        assertEquals(row.prev.width, row.stop.width, 0.01f)
+        assertEquals(row.stop.width, row.next.width, 0.01f)
+    }
+
+    private val buttonMargin = 8
+    private val stopGap = 16
+    // 1920 console * 0.20 panel width. Wider than the old 0.15 so four buttons stay hittable.
+    private val panelWidth = 384
+
+    private fun controlRow(): WorkoutPanelLayout.ControlButtonRow =
+        WorkoutPanelLayout.controlButtonRow(
+            panelWidthPx = panelWidth,
+            panelPaddingPx = padding,
+            buttonMarginPx = buttonMargin,
+            stopGapPx = stopGap
+        )
 }
