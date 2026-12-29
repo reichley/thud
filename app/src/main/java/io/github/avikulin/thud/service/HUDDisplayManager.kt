@@ -273,6 +273,11 @@ class HUDDisplayManager(
             btnSettings?.setOnClickListener { listener?.onSettingsClicked() }
             btnClose?.setOnClickListener { listener?.onCloseClicked() }
 
+            applyOptionalHudButtonVisibilityNow(
+                state.hudShowScreenshotButton,
+                state.hudShowControllerButton
+            )
+
             // Refresh display with current values, then show the overlay.
             refreshHudDisplay()
             windowManager.addView(topView, hudParams)
@@ -698,6 +703,28 @@ class HUDDisplayManager(
             }
             tvTrainingMetrics?.text = tssText
         }
+    }
+
+    /**
+     * Show or hide the optional Screenshot and Controller buttons.
+     * Defaults come from settings; callers can pass preview values while
+     * the settings dialog is open.
+     */
+    fun applyOptionalHudButtonVisibility(
+        showScreenshot: Boolean = state.hudShowScreenshotButton,
+        showController: Boolean = state.hudShowControllerButton
+    ) {
+        mainHandler.post {
+            applyOptionalHudButtonVisibilityNow(showScreenshot, showController)
+        }
+    }
+
+    private fun applyOptionalHudButtonVisibilityNow(
+        showScreenshot: Boolean,
+        showController: Boolean
+    ) {
+        btnCamera?.visibility = HudOptionalButtons.visibility(showScreenshot)
+        btnRemote?.visibility = HudOptionalButtons.visibility(showController)
     }
 
     /**

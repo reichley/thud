@@ -178,6 +178,8 @@ class SettingsManager(
 
         // Chart settings
         const val PREF_CHART_ZOOM_TIMEFRAME_MINUTES = "chart_zoom_timeframe_minutes"
+        const val PREF_HUD_SHOW_CONTROLLER_BUTTON = "hud_show_controller_button"
+        const val PREF_HUD_SHOW_SCREENSHOT_BUTTON = "hud_show_screenshot_button"
 
         // Remote control settings
         const val PREF_REMOTE_BINDINGS = "remote_bindings"
@@ -220,6 +222,10 @@ class SettingsManager(
 
         // Chart defaults
         const val DEFAULT_CHART_ZOOM_TIMEFRAME_MINUTES = 3
+
+        // Optional HUD buttons default off so they stay hidden until enabled.
+        const val DEFAULT_HUD_SHOW_CONTROLLER_BUTTON = false
+        const val DEFAULT_HUD_SHOW_SCREENSHOT_BUTTON = false
 
         // DFA alpha1 defaults (matching DfaAlpha1Calculator constructor defaults)
         const val DEFAULT_DFA_WINDOW_DURATION_SEC = 120
@@ -304,6 +310,7 @@ class SettingsManager(
         fun onGarminLoginRequested()
         fun isGarminAuthenticated(): Boolean
         fun onProfileDeleteRequested(profileId: String)
+        fun onHudOptionalButtonsPreview(showScreenshot: Boolean, showController: Boolean)
     }
 
     var listener: Listener? = null
@@ -415,6 +422,8 @@ class SettingsManager(
     // Chart tab fields
     private var chartContent: View? = null
     private var spinnerZoomTimeframe: TouchSpinner? = null
+    private var checkHudShowControllerButton: CheckBox? = null
+    private var checkHudShowScreenshotButton: CheckBox? = null
 
     // FTMS tab fields
     private var checkFtmsBleRead: CheckBox? = null
@@ -526,6 +535,16 @@ class SettingsManager(
 
         // Chart settings
         state.chartZoomTimeframeMinutes = prefs.getInt(PREF_CHART_ZOOM_TIMEFRAME_MINUTES, DEFAULT_CHART_ZOOM_TIMEFRAME_MINUTES)
+
+        // Optional HUD buttons (per-profile, hidden unless enabled)
+        state.hudShowControllerButton = prefs.getBoolean(
+            PREF_HUD_SHOW_CONTROLLER_BUTTON,
+            DEFAULT_HUD_SHOW_CONTROLLER_BUTTON
+        )
+        state.hudShowScreenshotButton = prefs.getBoolean(
+            PREF_HUD_SHOW_SCREENSHOT_BUTTON,
+            DEFAULT_HUD_SHOW_SCREENSHOT_BUTTON
+        )
 
         // FTMS Server settings (all disabled by default)
         state.ftmsBleReadEnabled = prefs.getBoolean(PREF_FTMS_BLE_READ_ENABLED, false)
@@ -2855,7 +2874,58 @@ class SettingsManager(
                 service.getString(R.string.settings_chart_zoom_timeframe),
                 spinnerZoomTimeframe!!
             ))
+
+            val hudButtonsHeader = TextView(service).apply {
+                text = service.getString(R.string.settings_hud_buttons_subtitle)
+                setTextColor(textColor)
+                setTextSize(
+                    TypedValue.COMPLEX_UNIT_PX,
+                    service.resources.getDimension(R.dimen.dialog_section_title_size)
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = rowSpacing * 2
+                }
+            }
+            addView(hudButtonsHeader)
+
+            checkHudShowControllerButton = CheckBox(service).apply {
+                text = service.getString(R.string.settings_hud_show_controller_button)
+                setTextColor(textColor)
+                isChecked = state.hudShowControllerButton
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = rowSpacing / 2
+                }
+                setOnCheckedChangeListener { _, _ -> previewHudOptionalButtons() }
+            }
+            addView(checkHudShowControllerButton)
+
+            checkHudShowScreenshotButton = CheckBox(service).apply {
+                text = service.getString(R.string.settings_hud_show_screenshot_button)
+                setTextColor(textColor)
+                isChecked = state.hudShowScreenshotButton
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = rowSpacing / 2
+                }
+                setOnCheckedChangeListener { _, _ -> previewHudOptionalButtons() }
+            }
+            addView(checkHudShowScreenshotButton)
         }
+    }
+
+    private fun previewHudOptionalButtons() {
+        listener?.onHudOptionalButtonsPreview(
+            showScreenshot = checkHudShowScreenshotButton?.isChecked ?: state.hudShowScreenshotButton,
+            showController = checkHudShowControllerButton?.isChecked ?: state.hudShowControllerButton
+        )
     }
 
     /**
@@ -3202,6 +3272,12 @@ class SettingsManager(
         // Save chart settings from spinner
         spinnerZoomTimeframe?.let { state.chartZoomTimeframeMinutes = it.value.toInt() }
 
+        // Save optional HUD button visibility
+        state.hudShowControllerButton =
+            checkHudShowControllerButton?.isChecked ?: state.hudShowControllerButton
+        state.hudShowScreenshotButton =
+            checkHudShowScreenshotButton?.isChecked ?: state.hudShowScreenshotButton
+
         // Save FTMS settings from checkboxes and text fields
         state.ftmsBleReadEnabled = checkFtmsBleRead?.isChecked ?: false
         state.ftmsBleControlEnabled = checkFtmsBleControl?.isChecked ?: false
@@ -3303,6 +3379,8 @@ class SettingsManager(
 
             // Chart settings
             putInt(PREF_CHART_ZOOM_TIMEFRAME_MINUTES, state.chartZoomTimeframeMinutes)
+            putBoolean(PREF_HUD_SHOW_CONTROLLER_BUTTON, state.hudShowControllerButton)
+            putBoolean(PREF_HUD_SHOW_SCREENSHOT_BUTTON, state.hudShowScreenshotButton)
 
             // FTMS Server settings
             putBoolean(PREF_FTMS_BLE_READ_ENABLED, state.ftmsBleReadEnabled)
@@ -3342,6 +3420,11 @@ class SettingsManager(
             }
         }
         settingsDialogView = null
+        // Cancel / close without save restores the last persisted HUD button visibility.
+        listener?.onHudOptionalButtonsPreview(
+            state.hudShowScreenshotButton,
+            state.hudShowControllerButton
+        )
         settingsInclinePowerSlider = null
         calibrationScope?.cancel()
         calibrationScope = null
@@ -3435,6 +3518,8 @@ class SettingsManager(
 
         // Clean up Chart tab controls
         spinnerZoomTimeframe = null
+        checkHudShowControllerButton = null
+        checkHudShowScreenshotButton = null
 
         // Clean up FTMS tab controls
         checkFtmsBleRead = null

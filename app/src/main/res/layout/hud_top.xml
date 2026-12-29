@@ -345,6 +345,7 @@
                 android:background="@drawable/service_button_border"
                 android:clickable="true"
                 android:focusable="true"
+                android:visibility="gone"
                 android:contentDescription="@string/btn_camera" />
 
             <ImageView
@@ -371,6 +372,7 @@
                 android:background="@drawable/service_button_border"
                 android:clickable="true"
                 android:focusable="true"
+                android:visibility="gone"
                 android:contentDescription="@string/btn_remote" />
 
             <LinearLayout

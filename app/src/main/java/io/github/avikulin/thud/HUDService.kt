@@ -1394,6 +1394,7 @@ class HUDService : Service(),
         }
 
         // Set initial toggle button states
+        hudDisplayManager.applyOptionalHudButtonVisibility()
         hudDisplayManager.updateChartButtonState(chartVisible)
         hudDisplayManager.updateCameraButtonState(screenshotManager.isEnabled)
         updateRemoteButtonForCurrentState()
@@ -2879,6 +2880,7 @@ class HUDService : Service(),
     // ==================== SettingsManager.Listener ====================
 
     override fun onSettingsSaved() {
+        hudDisplayManager.applyOptionalHudButtonVisibility()
         hudDisplayManager.refreshHudDisplay()
         hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected)
         hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected)
@@ -2952,6 +2954,10 @@ class HUDService : Service(),
     }
 
     override fun isGarminAuthenticated(): Boolean = garminUploader.isAuthenticated()
+
+    override fun onHudOptionalButtonsPreview(showScreenshot: Boolean, showController: Boolean) {
+        hudDisplayManager.applyOptionalHudButtonVisibility(showScreenshot, showController)
+    }
 
     override fun onProfileDeleteRequested(profileId: String) {
         handleProfileSwitch(profileId)
