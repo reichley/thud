@@ -185,6 +185,32 @@ class CourseModeManager internal constructor(
         return course
     }
 
+    /**
+     * Drop the loaded course without deleting it from the saved list.
+     * Does not command speed or incline; the belt stays at its current incline.
+     * Course Mode stops owning incline because [ownsIncline] requires a track.
+     */
+    fun unloadCourse() {
+        selectedCourseId = null
+        prefs.edit().remove(SettingsManager.PREF_COURSE_SELECTED_ID).apply()
+        loadedCourse = null
+        track = null
+        courseDistanceOffsetM = 0.0
+        inclineEngine.reset()
+        onStateChanged?.invoke()
+    }
+
+    /**
+     * Delete a saved course from the local profile database only.
+     * Garmin Connect is never contacted. If this course is loaded, unload it first.
+     */
+    suspend fun deleteCourse(id: Long) {
+        if (selectedCourseId == id || loadedCourse?.id == id) {
+            unloadCourse()
+        }
+        repository.delete(id)
+    }
+
     suspend fun listSavedCourses(): List<Course> = repository.listCourses()
 
     fun snapshot(): Snapshot {
