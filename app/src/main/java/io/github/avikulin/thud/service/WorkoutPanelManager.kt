@@ -34,6 +34,7 @@ class WorkoutPanelManager(
         fun onNextStepClicked()
         fun onPrevStepClicked()
         fun onResetToStepClicked()
+        fun onStopClicked()
     }
 
     var listener: Listener? = null
@@ -80,6 +81,7 @@ class WorkoutPanelManager(
             onNextStepClicked = { listener?.onNextStepClicked() }
             onPrevStepClicked = { listener?.onPrevStepClicked() }
             onResetToStepClicked = { listener?.onResetToStepClicked() }
+            onStopClicked = { listener?.onStopClicked() }
             background = HudGlassTiles.panelDrawable(service)
             outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = true

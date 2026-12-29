@@ -57,6 +57,7 @@ import io.github.avikulin.thud.service.SettingsManager
 import io.github.avikulin.thud.service.TelemetryManager
 import io.github.avikulin.thud.service.WorkoutEngineManager
 import io.github.avikulin.thud.service.WorkoutPanelManager
+import io.github.avikulin.thud.ui.panel.WorkoutPanelStop
 import io.github.avikulin.thud.service.WorkoutRecorder
 import io.github.avikulin.thud.service.StrydManager
 import io.github.avikulin.thud.service.TymewearManager
@@ -216,6 +217,7 @@ class HUDService : Service(),
         val pauseEvents: List<io.github.avikulin.thud.service.PauseEvent>,
         val executionSteps: List<ExecutionStep>?,  // null for free runs (flattened for runtime)
         val originalSteps: List<io.github.avikulin.thud.data.entity.WorkoutStep>?,  // null for free runs (hierarchical for FIT)
+        val garminWorkoutId: Long? = null,  // Garmin Connect workoutId for training_file pairing
         val userSettings: UserExportSettings,
         val hrSensors: List<Pair<String, String>> = emptyList(),  // index-ordered (MAC, name) for FIT field labels
         val rrIntervalsBySensor: Map<String, List<Pair<Long, Float>>> = emptyMap(),
@@ -244,6 +246,7 @@ class HUDService : Service(),
     private lateinit var coursePickerDialogManager: CoursePickerDialogManager
     private lateinit var courseMapSummaryDialogManager: CourseMapSummaryDialogManager
     private lateinit var workoutPanelManager: WorkoutPanelManager
+    private val workoutPanelStopTapGate = WorkoutPanelStop.TapGate()
     private lateinit var popupManager: PopupManager
     private lateinit var hrSensorManager: HrSensorManager
     private lateinit var workoutEngineManager: WorkoutEngineManager
@@ -937,10 +940,11 @@ class HUDService : Service(),
         val pauseEvents = workoutRecorder.getPauseEvents()
         val executionSteps = workoutEngineManager.getExecutionSteps().takeIf { it.isNotEmpty() }
         val originalSteps = workoutEngineManager.getOriginalSteps().takeIf { it.isNotEmpty() }
+        val garminWorkoutId = workoutEngineManager.getCurrentWorkout()?.garminWorkoutId
 
         Log.d(TAG, "createRunSnapshot: workoutName=$workoutName, dataSize=${data.size}, " +
             "pauseEvents=${pauseEvents.size}, executionSteps=${executionSteps?.size ?: "null"}, " +
-            "originalSteps=${originalSteps?.size ?: "null"}")
+            "originalSteps=${originalSteps?.size ?: "null"}, garminWorkoutId=$garminWorkoutId")
 
         return RunSnapshot(
             workoutName = workoutName,
@@ -949,6 +953,7 @@ class HUDService : Service(),
             pauseEvents = pauseEvents.toList(),
             executionSteps = executionSteps?.toList(),
             originalSteps = originalSteps?.toList(),
+            garminWorkoutId = garminWorkoutId,
             hrSensors = workoutRecorder.getHrSensors(),
             rrIntervalsBySensor = workoutRecorder.getRrIntervalsBySensor(),
             activeDfaSensorMac = state.activeDfaSensorMac,
@@ -1073,7 +1078,8 @@ class HUDService : Service(),
                     calibrationInclineMinPercent = state.calibrationInclineMinPercent,
                     calibrationInclineMaxPercent = state.calibrationInclineMaxPercent,
                     tymewearId = snapshot.tymewearId,
-                    activeDfaSensorMac = snapshot.activeDfaSensorMac
+                    activeDfaSensorMac = snapshot.activeDfaSensorMac,
+                    garminWorkoutId = snapshot.garminWorkoutId
                 )
                 if (fitResult != null) {
                     exportedCount++
@@ -1500,6 +1506,7 @@ class HUDService : Service(),
         }
 
         // Set initial toggle button states
+        hudDisplayManager.applyOptionalHudButtonVisibility()
         hudDisplayManager.updateChartButtonState(chartVisible)
         hudDisplayManager.updateCameraButtonState(screenshotManager.isEnabled)
         updateRemoteButtonForCurrentState()
@@ -2914,6 +2921,10 @@ class HUDService : Service(),
         hudDisplayManager.updateIncline(percent)
     }
 
+    override fun onFanStateChanged(level: Int) {
+        hudDisplayManager.updateFanState(level)
+    }
+
     override fun onElapsedTimeUpdate(seconds: Int) {
         // Skip workout reset check in these scenarios to preserve data:
         // 1. isReconnecting is true (known GlassOS reconnection)
@@ -2987,6 +2998,7 @@ class HUDService : Service(),
     // ==================== SettingsManager.Listener ====================
 
     override fun onSettingsSaved() {
+        hudDisplayManager.applyOptionalHudButtonVisibility()
         hudDisplayManager.refreshHudDisplay()
         hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected)
         hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected)
@@ -3060,6 +3072,10 @@ class HUDService : Service(),
     }
 
     override fun isGarminAuthenticated(): Boolean = garminUploader.isAuthenticated()
+
+    override fun onHudOptionalButtonsPreview(showScreenshot: Boolean, showController: Boolean) {
+        hudDisplayManager.applyOptionalHudButtonVisibility(showScreenshot, showController)
+    }
 
     override fun onProfileDeleteRequested(profileId: String) {
         handleProfileSwitch(profileId)
@@ -3258,6 +3274,14 @@ class HUDService : Service(),
         hideHud()
     }
 
+    override fun onFanUpClicked() {
+        telemetryManager.adjustTreadmillFan(up = true)
+    }
+
+    override fun onFanDownClicked() {
+        telemetryManager.adjustTreadmillFan(up = false)
+    }
+
     // ==================== WorkoutPanelManager.Listener ====================
 
     override fun onNextStepClicked() {
@@ -3276,6 +3300,63 @@ class HUDService : Service(),
         } else {
             // When running, reset to step's base targets (undo manual adjustments)
             workoutEngineManager.applyCurrentStepTargets()
+        }
+    }
+
+    /**
+     * Panel Stop follows the console double-stop path via GlassOS state changes:
+     * running → pause (belt stops, workout can be resumed);
+     * paused → stop (run ends, snapshot, FIT export).
+     * Does not start the belt or send speed/incline commands.
+     */
+    override fun onStopClicked() {
+        val engineState = workoutEngineManager.getState()
+        val workoutRunning = engineState is WorkoutExecutionState.Running
+        val workoutPaused = engineState is WorkoutExecutionState.Paused
+        if (!WorkoutPanelStop.isEnabled(workoutRunning, workoutPaused)) {
+            Log.d(TAG, "Panel Stop ignored - workout is not running or paused")
+            return
+        }
+        if (!workoutPanelStopTapGate.tryBegin()) {
+            Log.d(TAG, "Panel Stop ignored - command already in flight")
+            return
+        }
+
+        val belt = when (state.treadmillWorkoutState) {
+            WorkoutState.WORKOUT_STATE_RUNNING -> WorkoutPanelStop.Belt.RUNNING
+            WorkoutState.WORKOUT_STATE_PAUSED -> WorkoutPanelStop.Belt.PAUSED
+            else -> WorkoutPanelStop.Belt.IDLE_OR_OTHER
+        }
+        val command = WorkoutPanelStop.commandFor(belt, workoutRunning, workoutPaused)
+        if (command == WorkoutPanelStop.Command.NONE) {
+            workoutPanelStopTapGate.end()
+            Log.w(TAG, "Panel Stop found no belt command (belt=$belt, engine=$engineState)")
+            Toast.makeText(this, R.string.toast_workout_stop_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                val result = WorkoutPanelStop.execute(
+                    command = command,
+                    pauseBelt = { telemetryManager.pauseTreadmill() },
+                    endWorkout = { telemetryManager.stopTreadmill() }
+                )
+                if (result == WorkoutPanelStop.Result.FAILED) {
+                    Log.e(TAG, "Panel Stop command failed: $command")
+                    mainHandler.post {
+                        Toast.makeText(
+                            this@HUDService,
+                            R.string.toast_workout_stop_failed,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    Log.d(TAG, "Panel Stop command succeeded: $command")
+                }
+            } finally {
+                workoutPanelStopTapGate.end()
+            }
         }
     }
 

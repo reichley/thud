@@ -128,6 +128,11 @@ class FitFileExporter(private val context: Context?) {
         private const val DEFAULT_DEVICE_SERIAL = 1234567890L
         private const val DEFAULT_SOFTWARE_VERSION = 1552   // 15.52
 
+        // Garmin Connect workout files use this product id. training_file.serial_number
+        // is the Connect workoutId; FIT stores that field as uint32z.
+        private const val GARMIN_CONNECT_WORKOUT_PRODUCT = 65534
+        private const val FIT_UINT32Z_MAX = 0xFFFF_FFFFL
+
         // Stryd Connect IQ app UUID: 18fb2cf0-1a4b-430d-ad66-988c847421f4
         // Used for developer fields so Stryd PowerCenter recognizes power data.
         private val STRYD_APP_UUID_BYTES = byteArrayOf(
@@ -223,7 +228,8 @@ class FitFileExporter(private val context: Context?) {
         calibrationInclineMinPercent: Double = 0.0,
         calibrationInclineMaxPercent: Double = 0.0,
         tymewearId: String = "",
-        activeDfaSensorMac: String = ""
+        activeDfaSensorMac: String = "",
+        garminWorkoutId: Long? = null
     ): FitExportResult? {
         if (workoutData.isEmpty()) {
             Log.w(TAG, "No workout data to export")
@@ -244,7 +250,7 @@ class FitFileExporter(private val context: Context?) {
                 hrSensors, rrIntervals,
                 paceCoefficient, speedCalibrationB, polynomialCoefficients,
                 calibrationInclineMinPercent, calibrationInclineMaxPercent,
-                tymewearId, activeDfaSensorMac
+                tymewearId, activeDfaSensorMac, garminWorkoutId
             )
             Log.i(TAG, "FIT file exported: ${result.displayPath} (useStrydSpeed=$useStrydSpeed)")
             result
@@ -319,14 +325,15 @@ class FitFileExporter(private val context: Context?) {
         calibrationInclineMinPercent: Double = 0.0,
         calibrationInclineMaxPercent: Double = 0.0,
         tymewearId: String = "",
-        activeDfaSensorMac: String = ""
+        activeDfaSensorMac: String = "",
+        garminWorkoutId: Long? = null
     ): FitExportResult {
         // Create temp file for FIT SDK (it requires a File, not OutputStream)
         val appContext = context ?: throw IllegalStateException("FIT export requires a Context")
         val tempFile = FileExportHelper.getTempFile(appContext, filename)
         try {
             // Write FIT file to temp location
-            writeFitFile(tempFile, workoutData, workoutName, startTimeMs, userHrRest, userLthr, userFtpWatts, thresholdPaceKph, pauseEvents, executionSteps, originalSteps, fitManufacturer, fitProductId, fitDeviceSerial, fitSoftwareVersion, hrSensors, rrIntervals, paceCoefficient, speedCalibrationB, polynomialCoefficients, calibrationInclineMinPercent, calibrationInclineMaxPercent, tymewearId, activeDfaSensorMac)
+            writeFitFile(tempFile, workoutData, workoutName, startTimeMs, userHrRest, userLthr, userFtpWatts, thresholdPaceKph, pauseEvents, executionSteps, originalSteps, fitManufacturer, fitProductId, fitDeviceSerial, fitSoftwareVersion, hrSensors, rrIntervals, paceCoefficient, speedCalibrationB, polynomialCoefficients, calibrationInclineMinPercent, calibrationInclineMaxPercent, tymewearId, activeDfaSensorMac, garminWorkoutId)
 
             // Read bytes before saving to MediaStore (for Garmin Connect upload)
             val fitData = tempFile.readBytes()
@@ -377,7 +384,8 @@ class FitFileExporter(private val context: Context?) {
         calibrationInclineMinPercent: Double = 0.0,
         calibrationInclineMaxPercent: Double = 0.0,
         tymewearId: String = "",
-        activeDfaSensorMac: String = ""
+        activeDfaSensorMac: String = "",
+        garminWorkoutId: Long? = null
     ) {
         val encoder = FileEncoder(file, Fit.ProtocolVersion.V2_0)
 
@@ -465,13 +473,21 @@ class FitFileExporter(private val context: Context?) {
         // 4. Sport message (required for proper workout recognition)
         writeSportMessage(encoder)
 
-        // 4. Workout definition (structured workouts only)
-        // Group data by step to get actual executed steps (reflects Prev/Next button usage)
+        // 4b. Link this activity to a Garmin Connect workout when the run used an import.
+        // Connect matches training_file.serial_number to the scheduled workoutId.
+        writeTrainingFileMessage(encoder, startTimeMs, garminWorkoutId)
+
+        // 4c. Workout definition (structured workouts only). Lap wkt_step_index
+        // values refer to these Workout Step messages.
         val hasStructuredWorkout = workoutData.any { it.stepIndex >= 0 }
         val lapGroups = if (hasStructuredWorkout) StepBoundaryParser.groupByStep(workoutData) else emptyList()
 
         Log.d(TAG, "Workout steps check: hasStructuredWorkout=$hasStructuredWorkout, " +
             "executionSteps=${executionSteps?.size ?: "null"}, originalSteps=${originalSteps?.size ?: "null"}, lapGroups=${lapGroups.size}")
+
+        if (!originalSteps.isNullOrEmpty()) {
+            writeWorkoutDefinition(encoder, workoutName, originalSteps)
+        }
 
         // Build mapping from flattened step index to original step index for lap references
         val flatToOriginalStepIndex = if (originalSteps != null) {
@@ -972,6 +988,141 @@ class FitFileExporter(private val context: Context?) {
         sport.setSubSport(SubSport.TREADMILL)
         sport.setName("Treadmill")
         encoder.write(sport)
+    }
+
+    /**
+     * Identify the Garmin Connect workout this activity executed.
+     * Connect uses training_file.serial_number (the workoutId) plus the activity
+     * date to mark the calendar workout complete. IDs that do not fit in FIT's
+     * uint32z serial_number are skipped rather than truncated.
+     */
+    private fun writeTrainingFileMessage(
+        encoder: FileEncoder,
+        startTimeMs: Long,
+        garminWorkoutId: Long?
+    ) {
+        val serial = garminWorkoutId ?: return
+        if (serial <= 0L || serial > FIT_UINT32Z_MAX) {
+            Log.w(TAG, "Skipping training_file; Garmin workoutId $serial does not fit FIT serial_number")
+            return
+        }
+        val trainingFile = TrainingFileMesg()
+        trainingFile.setTimestamp(DateTime(toFitTimestamp(startTimeMs)))
+        trainingFile.setType(com.garmin.fit.File.WORKOUT)
+        trainingFile.setManufacturer(DEFAULT_MANUFACTURER)
+        trainingFile.setProduct(GARMIN_CONNECT_WORKOUT_PRODUCT)
+        trainingFile.setSerialNumber(serial)
+        trainingFile.setTimeCreated(DateTime(toFitTimestamp(startTimeMs)))
+        encoder.write(trainingFile)
+    }
+
+    /**
+     * Write the structured workout definition that lap wkt_step_index values refer to.
+     * Repeat children are written before the REPEAT step, matching FIT workout files.
+     */
+    private fun writeWorkoutDefinition(
+        encoder: FileEncoder,
+        workoutName: String,
+        originalSteps: List<WorkoutStep>
+    ) {
+        val ordered = fitOrderedWorkoutSteps(originalSteps)
+        if (ordered.isEmpty()) return
+
+        val workout = WorkoutMesg()
+        workout.setWktName(workoutName)
+        workout.setSport(Sport.RUNNING)
+        workout.setSubSport(SubSport.TREADMILL)
+        workout.setNumValidSteps(ordered.size)
+        encoder.write(workout)
+
+        ordered.forEachIndexed { index, step ->
+            encoder.write(buildWorkoutStepMesg(index, step, ordered))
+        }
+    }
+
+    private fun buildWorkoutStepMesg(
+        messageIndex: Int,
+        step: WorkoutStep,
+        ordered: List<WorkoutStep>
+    ): WorkoutStepMesg {
+        val mesg = WorkoutStepMesg()
+        mesg.setMessageIndex(messageIndex)
+        mesg.setWktStepName(step.type.name.lowercase().replaceFirstChar { it.uppercase() })
+
+        if (step.type == StepType.REPEAT) {
+            val firstChildIndex = ordered.indexOfFirst { it.parentRepeatStepId == step.id }
+            mesg.setDurationType(WktStepDuration.REPEAT_UNTIL_STEPS_CMPLT)
+            mesg.setDurationStep(firstChildIndex.coerceAtLeast(0).toLong())
+            mesg.setRepeatSteps((step.repeatCount ?: 1).coerceAtLeast(1).toLong())
+            mesg.setTargetType(WktStepTarget.OPEN)
+            return mesg
+        }
+
+        mesg.setIntensity(intensityForStep(step.type))
+        when (step.durationType) {
+            DurationType.TIME -> {
+                val seconds = step.durationSeconds
+                if (seconds != null && seconds > 0) {
+                    mesg.setDurationType(WktStepDuration.TIME)
+                    mesg.setDurationTime(seconds.toFloat())
+                } else {
+                    mesg.setDurationType(WktStepDuration.OPEN)
+                }
+            }
+            DurationType.DISTANCE -> {
+                val meters = step.durationMeters
+                if (meters != null && meters > 0) {
+                    mesg.setDurationType(WktStepDuration.DISTANCE)
+                    mesg.setDurationDistance(meters.toFloat())
+                } else {
+                    mesg.setDurationType(WktStepDuration.OPEN)
+                }
+            }
+        }
+
+        if (step.paceTargetKph > 0.0) {
+            val metersPerSecond = (step.paceTargetKph / 3.6).toFloat()
+            mesg.setTargetType(WktStepTarget.SPEED)
+            mesg.setTargetValue(0)
+            mesg.setCustomTargetSpeedLow(metersPerSecond)
+            mesg.setCustomTargetSpeedHigh(metersPerSecond)
+        } else {
+            mesg.setTargetType(WktStepTarget.OPEN)
+        }
+        return mesg
+    }
+
+    private fun intensityForStep(type: StepType): Intensity = when (type) {
+        StepType.WARMUP -> Intensity.WARMUP
+        StepType.RECOVER -> Intensity.RECOVERY
+        StepType.REST -> Intensity.REST
+        StepType.COOLDOWN -> Intensity.COOLDOWN
+        StepType.RUN, StepType.REPEAT -> Intensity.ACTIVE
+    }
+
+    /**
+     * FIT workout files list repeat children before the REPEAT step.
+     * Database order is REPEAT, then children.
+     */
+    internal fun fitOrderedWorkoutSteps(originalSteps: List<WorkoutStep>): List<WorkoutStep> {
+        val childrenByRepeatId = mutableMapOf<Long, MutableList<WorkoutStep>>()
+        for (step in originalSteps) {
+            step.parentRepeatStepId?.let { parentId ->
+                childrenByRepeatId.getOrPut(parentId) { mutableListOf() }.add(step)
+            }
+        }
+
+        val ordered = mutableListOf<WorkoutStep>()
+        for (step in originalSteps) {
+            if (step.parentRepeatStepId != null) continue
+            if (step.type == StepType.REPEAT) {
+                ordered.addAll(childrenByRepeatId[step.id] ?: emptyList())
+                ordered.add(step)
+            } else {
+                ordered.add(step)
+            }
+        }
+        return ordered
     }
 
     /**
@@ -1981,8 +2132,9 @@ class FitFileExporter(private val context: Context?) {
      */
     private fun buildFlatToOriginalStepIndexMap(originalSteps: List<WorkoutStep>): Map<Int, Int> {
         val mapping = mutableMapOf<Int, Int>()
+        val ordered = fitOrderedWorkoutSteps(originalSteps)
+        val originalToFitIndex = ordered.mapIndexed { index, step -> step.id to index }.toMap()
 
-        // Pre-compute children for each repeat step (by parent ID)
         val childrenByRepeatId = mutableMapOf<Long, MutableList<WorkoutStep>>()
         for (step in originalSteps) {
             step.parentRepeatStepId?.let { parentId ->
@@ -1990,46 +2142,15 @@ class FitFileExporter(private val context: Context?) {
             }
         }
 
-        // First, build the FIT step order (children before REPEAT parent)
-        // This tells us what FIT index each original step gets
-        val originalToFitIndex = mutableMapOf<Long, Int>()  // original step ID -> FIT step index
-        var fitIndex = 0
-
-        for (step in originalSteps) {
-            if (step.parentRepeatStepId != null) {
-                // Skip children - they're added when processing their parent
-                continue
-            }
-
-            if (step.type == StepType.REPEAT) {
-                val childSteps = childrenByRepeatId[step.id] ?: emptyList()
-
-                // Add children first (FIT format: children before parent)
-                for (child in childSteps) {
-                    originalToFitIndex[child.id] = fitIndex++
-                }
-
-                // Add REPEAT step
-                originalToFitIndex[step.id] = fitIndex++
-            } else {
-                // Top-level non-repeat step
-                originalToFitIndex[step.id] = fitIndex++
-            }
-        }
-
-        // Now build the flattened index to FIT index mapping
         var flatIdx = 0
         for (step in originalSteps) {
             if (step.parentRepeatStepId != null) {
-                // Skip children - handled with their parent
                 continue
             }
 
             if (step.type == StepType.REPEAT) {
                 val childSteps = childrenByRepeatId[step.id] ?: emptyList()
                 val repeatCount = step.repeatCount ?: 1
-
-                // Map each iteration's steps to their original FIT indices
                 for (iteration in 1..repeatCount) {
                     for (child in childSteps) {
                         val childFitIndex = originalToFitIndex[child.id]
@@ -2039,9 +2160,7 @@ class FitFileExporter(private val context: Context?) {
                         flatIdx++
                     }
                 }
-                // REPEAT step itself is not in flattened list
             } else {
-                // Top-level non-repeat step
                 val stepFitIndex = originalToFitIndex[step.id]
                 if (stepFitIndex != null) {
                     mapping[flatIdx] = stepFitIndex

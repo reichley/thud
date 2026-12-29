@@ -39,6 +39,9 @@
 
     <string name="settings_chart_zoom_timeframe">Zoom window</string>
     <string name="settings_chart_zoom_timeframe_suffix">\u0027</string>
+    <string name="settings_hud_buttons_subtitle">HUD buttons</string>
+    <string name="settings_hud_show_controller_button">Show Controller button</string>
+    <string name="settings_hud_show_screenshot_button">Show Screenshot button</string>
 
     <!-- FIT Export Tab -->
     <string name="fit_export_description">Configure device identity. IMPORTANT: Serial must differ from your Garmin watch for Training Load sync. Manufacturer 1=Garmin (Strava), 89=Tacx (Stryd).</string>
@@ -144,6 +147,16 @@
     <string name="hud_volume_down">VOL -</string>
     <string name="hud_volume_up_content_description">Raise media volume</string>
     <string name="hud_volume_down_content_description">Lower media volume</string>
+    <string name="hud_fan_up">FAN +</string>
+    <string name="hud_fan_down">FAN -</string>
+    <string name="hud_fan_up_content_description">Increase fan speed</string>
+    <string name="hud_fan_down_content_description">Decrease fan speed</string>
+    <string name="hud_fan_state_off">OFF</string>
+    <string name="hud_fan_state_low">LOW</string>
+    <string name="hud_fan_state_medium">MED</string>
+    <string name="hud_fan_state_high">HIGH</string>
+    <string name="hud_fan_state_auto">AUTO</string>
+    <string name="hud_fan_state_unknown">--</string>
     <string name="default_tss">--</string>
     <string name="label_dfa">DFA a1</string>
     <string name="default_dfa">--</string>
@@ -443,6 +456,7 @@
     <string name="btn_discard">Discard</string>
     <string name="toast_run_resumed">Run resumed</string>
     <string name="toast_run_resume_failed">Failed to resume run</string>
+    <string name="toast_workout_stop_failed">Failed to stop workout</string>
 
     <!-- ==================== Certificate Error Dialog ==================== -->
     <string name="certs_error_dialog_title">Certificates Not Found</string>
@@ -595,6 +609,10 @@
     <string name="course_picker_loading">Loading saved courses…</string>
     <string name="course_picker_saved">Saved courses</string>
     <string name="course_picker_empty">No saved courses yet. Import a GPX file or a Garmin Connect course.</string>
+    <string name="course_picker_none">No course</string>
+    <string name="course_picker_none_subtitle">Unload the current course</string>
+    <string name="course_delete_title">Delete course?</string>
+    <string name="course_delete_message">Delete \"%1$s\" from tHUD? This cannot be undone. Garmin Connect is not changed.</string>
     <string name="course_picker_garmin_loading">Loading Garmin Connect courses…</string>
     <string name="course_picker_garmin">Garmin Connect courses</string>
     <string name="course_picker_garmin_empty">No Garmin Connect courses found.</string>
