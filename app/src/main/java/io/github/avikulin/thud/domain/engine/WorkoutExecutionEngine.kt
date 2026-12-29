@@ -132,7 +132,10 @@ class WorkoutExecutionEngine(
             return false
         }
 
-        val workoutWithSteps = repository.getWorkoutWithSteps(workoutId)
+        val workoutWithSteps = repository.repairZeroHrRecoveryPaces(
+            workoutId,
+            stateHolder.thresholdPaceKph
+        )
         if (workoutWithSteps == null) {
             Log.e(TAG, "Workout not found: $workoutId")
             emitEvent(WorkoutEvent.Error("Workout not found"))

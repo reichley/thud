@@ -271,7 +271,7 @@ class WorkoutEditorViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                val workoutWithSteps = repository.getWorkoutWithSteps(workoutId)
+                val workoutWithSteps = repository.repairZeroHrRecoveryPaces(workoutId, thresholdPaceKph)
                 if (workoutWithSteps != null) {
                     val (workout, steps) = workoutWithSteps
                     _selectedWorkoutId.value = workout.id
