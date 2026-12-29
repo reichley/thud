@@ -8,11 +8,15 @@ import com.ifit.glassos.activitylog.ActivityLogType
 import com.ifit.glassos.console.*
 import com.ifit.glassos.console.idlelockout.*
 import com.ifit.glassos.console.sleep.*
+import com.ifit.glassos.settings.FanState
+import com.ifit.glassos.settings.FanStateMessage
+import com.ifit.glassos.settings.FanStateServiceGrpc
 import com.ifit.glassos.util.BooleanResponse
 import com.ifit.glassos.util.Empty
 import com.ifit.glassos.workout.*
 import com.ifit.glassos.workout.data.ItemType
 import com.ifit.glassos.workout.data.WorkoutSegmentDescriptor
+import io.github.avikulin.thud.util.FanLevel
 import io.grpc.CallOptions
 import io.grpc.Channel
 import io.grpc.ClientCall
@@ -192,11 +196,13 @@ class GlassOsClient(
     private var programmedWorkoutStub: ProgrammedWorkoutSessionServiceGrpc.ProgrammedWorkoutSessionServiceBlockingStub? = null
     private var sleepStateBlockingStub: SleepStateServiceGrpc.SleepStateServiceBlockingStub? = null
     private var idleLockoutBlockingStub: IdleModeLockoutServiceGrpc.IdleModeLockoutServiceBlockingStub? = null
+    private var fanBlockingStub: FanStateServiceGrpc.FanStateServiceBlockingStub? = null
 
     // Async stubs for console state monitoring
     private var consoleStub: ConsoleServiceGrpc.ConsoleServiceStub? = null
     private var sleepStateStub: SleepStateServiceGrpc.SleepStateServiceStub? = null
     private var idleLockoutStub: IdleModeLockoutServiceGrpc.IdleModeLockoutServiceStub? = null
+    private var fanStub: FanStateServiceGrpc.FanStateServiceStub? = null
 
     // Async stub for ProgrammedWorkoutSessionService (manual start subscription)
     private var programmedWorkoutAsyncStub: ProgrammedWorkoutSessionServiceGrpc.ProgrammedWorkoutSessionServiceStub? = null
@@ -231,6 +237,7 @@ class GlassOsClient(
          * must not start the belt itself — a fresh start waits for a profile.
          */
         fun onManualStartRequested(workoutState: WorkoutState) {}
+        fun onFanStateUpdate(level: Int) {}
     }
 
     private var listener: TelemetryListener? = null
@@ -278,11 +285,13 @@ class GlassOsClient(
             programmedWorkoutStub = ProgrammedWorkoutSessionServiceGrpc.newBlockingStub(channel)
             sleepStateBlockingStub = SleepStateServiceGrpc.newBlockingStub(channel)
             idleLockoutBlockingStub = IdleModeLockoutServiceGrpc.newBlockingStub(channel)
+            fanBlockingStub = FanStateServiceGrpc.newBlockingStub(channel)
 
             // Create async stubs for console state monitoring
             consoleStub = ConsoleServiceGrpc.newStub(channel)
             sleepStateStub = SleepStateServiceGrpc.newStub(channel)
             idleLockoutStub = IdleModeLockoutServiceGrpc.newStub(channel)
+            fanStub = FanStateServiceGrpc.newStub(channel)
 
             // Create async stub for ProgrammedWorkoutSessionService (manual start subscription)
             programmedWorkoutAsyncStub = ProgrammedWorkoutSessionServiceGrpc.newStub(channel)
@@ -454,6 +463,7 @@ class GlassOsClient(
         subscribeToElapsedTime()
         subscribeToWorkoutState()
         subscribeToManualStart()
+        subscribeToFanState()
     }
 
     // ==================== Control Commands ====================
@@ -484,6 +494,75 @@ class GlassOsClient(
             listener?.onError("SetIncline: ${e.message}")
             false
         }
+    }
+
+    fun getFanLevel(): Int {
+        return try {
+            val empty = Empty.getDefaultInstance()
+            val response = fanBlockingStub?.getFanState(empty)
+            val level = fanStateToLevel(response?.state)
+            Log.d(TAG, "GetFanState: $level")
+            level
+        } catch (e: Exception) {
+            Log.e(TAG, "GetFanState failed: ${e.message}")
+            FanLevel.UNKNOWN
+        }
+    }
+
+    fun setFanLevel(level: Int): Boolean {
+        if (!FanLevel.isCommandable(level)) {
+            Log.w(TAG, "SetFanState ignored unsupported level $level")
+            return false
+        }
+        return try {
+            val request = FanStateMessage.newBuilder()
+                .setState(levelToFanState(level))
+                .build()
+            fanBlockingStub?.setFanState(request)
+            Log.d(TAG, "SetFanState($level): true")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "SetFanState failed: ${e.message}")
+            listener?.onError("SetFanState: ${e.message}")
+            false
+        }
+    }
+
+    fun subscribeToFanState() {
+        val empty = Empty.getDefaultInstance()
+        fanStub?.fanStateChanged(empty, object : StreamObserver<FanStateMessage> {
+            override fun onNext(value: FanStateMessage) {
+                val level = fanStateToLevel(value.state)
+                Log.d(TAG, "Fan state update: $level")
+                listener?.onFanStateUpdate(level)
+            }
+
+            override fun onError(t: Throwable) {
+                Log.e(TAG, "Fan state subscription error: ${t.message}")
+            }
+
+            override fun onCompleted() {
+                Log.d(TAG, "Fan state subscription completed")
+            }
+        })
+    }
+
+    private fun fanStateToLevel(state: FanState?): Int = when (state) {
+        FanState.FAN_STATE_OFF -> FanLevel.OFF
+        FanState.FAN_STATE_LOW -> FanLevel.LOW
+        FanState.FAN_STATE_MEDIUM -> FanLevel.MEDIUM
+        FanState.FAN_STATE_HIGH -> FanLevel.HIGH
+        FanState.FAN_STATE_AUTO -> FanLevel.AUTO
+        else -> FanLevel.UNKNOWN
+    }
+
+    private fun levelToFanState(level: Int): FanState = when (level) {
+        FanLevel.OFF -> FanState.FAN_STATE_OFF
+        FanLevel.LOW -> FanState.FAN_STATE_LOW
+        FanLevel.MEDIUM -> FanState.FAN_STATE_MEDIUM
+        FanLevel.HIGH -> FanState.FAN_STATE_HIGH
+        FanLevel.AUTO -> FanState.FAN_STATE_AUTO
+        else -> FanState.FAN_STATE_OFF
     }
 
     // ==================== Workout Control ====================

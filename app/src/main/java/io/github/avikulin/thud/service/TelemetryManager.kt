@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import android.os.Looper
 import android.util.Log
 import com.ifit.glassos.workout.WorkoutState
+import io.github.avikulin.thud.util.FanLevel
 import io.github.avikulin.thud.util.InclineMapping
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ class TelemetryManager(
         fun onSpeedUpdate(kph: Double)
         fun onInclineUpdate(percent: Double)
         fun onElapsedTimeUpdate(seconds: Int)
+        fun onFanStateChanged(level: Int) {}
 
         /** Physical Start pressed. Do not start the belt here. */
         fun onManualStartRequested(workoutState: WorkoutState)
@@ -134,6 +136,10 @@ class TelemetryManager(
                     // Subscribe to console management (sleep/lockout auto-handling)
                     glassOsClient?.subscribeToConsoleManagement()
 
+                    // One-shot fan read; ongoing updates come from FanStateChanged.
+                    // QZ found repeated GetFanState polling slow, so we do not poll.
+                    refreshFanLevel()
+
                     // Pre-load a free run workout so physical Start button works
                     preloadFreeRunWorkout()
                     mainHandler.post { listener?.onTreadmillReady() }
@@ -198,6 +204,7 @@ class TelemetryManager(
     // Tracks the last raw speed we commanded (via setSpeed or compensation)
     // to distinguish our own commands from physical button speed changes in onSpeedUpdate.
     @Volatile private var lastCommandedRawSpeed = 0.0
+    private val fanCommandLock = Any()
 
     /**
      * Set treadmill speed (adjusted speed, will be converted to treadmill speed).
@@ -242,6 +249,42 @@ class TelemetryManager(
         compensateSpeedForInclineChange(newTreadmillPercent)
         Log.d(TAG, "Set incline: effective=$effectivePercent%, treadmill=$newTreadmillPercent%: $success")
         return success
+    }
+
+    /**
+     * Step the console fan. [up] true is FAN +, false is FAN -.
+     * Commands go through GlassOS FanStateService; this is the only fan path.
+     */
+    fun adjustTreadmillFan(up: Boolean) {
+        scope.launch(Dispatchers.IO) {
+            synchronized(fanCommandLock) {
+                val current = state.currentFanLevel
+                val next = if (up) FanLevel.stepUp(current) else FanLevel.stepDown(current)
+                setTreadmillFan(next)
+            }
+        }
+    }
+
+    fun setTreadmillFan(level: Int): Boolean {
+        val success = glassOsClient?.setFanLevel(level) ?: false
+        if (success) {
+            applyFanLevel(level)
+        }
+        Log.d(TAG, "Set fan: $level: $success")
+        return success
+    }
+
+    private fun refreshFanLevel() {
+        val level = glassOsClient?.getFanLevel() ?: FanLevel.UNKNOWN
+        applyFanLevel(level)
+    }
+
+    private fun applyFanLevel(level: Int) {
+        if (state.currentFanLevel == level) return
+        state.currentFanLevel = level
+        mainHandler.post {
+            listener?.onFanStateChanged(level)
+        }
     }
 
     /**
@@ -477,5 +520,9 @@ class TelemetryManager(
         mainHandler.post {
             listener?.onManualStartRequested(workoutState)
         }
+    }
+
+    override fun onFanStateUpdate(level: Int) {
+        applyFanLevel(level)
     }
 }

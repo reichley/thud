@@ -2807,6 +2807,10 @@ class HUDService : Service(),
         hudDisplayManager.updateIncline(percent)
     }
 
+    override fun onFanStateChanged(level: Int) {
+        hudDisplayManager.updateFanState(level)
+    }
+
     override fun onElapsedTimeUpdate(seconds: Int) {
         // Skip workout reset check in these scenarios to preserve data:
         // 1. isReconnecting is true (known GlassOS reconnection)
@@ -3154,6 +3158,14 @@ class HUDService : Service(),
         chartManager.hideChart()
         workoutPanelManager.hidePanel()
         hideHud()
+    }
+
+    override fun onFanUpClicked() {
+        telemetryManager.adjustTreadmillFan(up = true)
+    }
+
+    override fun onFanDownClicked() {
+        telemetryManager.adjustTreadmillFan(up = false)
     }
 
     // ==================== WorkoutPanelManager.Listener ====================

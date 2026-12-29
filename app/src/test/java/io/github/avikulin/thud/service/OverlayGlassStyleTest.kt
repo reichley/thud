@@ -37,6 +37,22 @@ class OverlayGlassStyleTest {
     }
 
     @Test
+    fun fanTileSitsToTheRightOfVolume() {
+        val layout = readRepoFile("src/main/res/layout/hud_top.xml")
+        val volumeIndex = layout.indexOf("""android:id="@+id/volumeBox"""")
+        val fanIndex = layout.indexOf("""android:id="@+id/fanBox"""")
+        val serviceIndex = layout.indexOf("""android:id="@+id/serviceButtonsBox"""")
+        assertTrue(volumeIndex >= 0)
+        assertTrue(fanIndex > volumeIndex)
+        assertTrue(serviceIndex > fanIndex)
+        assertTrue(layout.contains("""android:id="@+id/btnFanUp""""))
+        assertTrue(layout.contains("""android:id="@+id/btnFanDown""""))
+        assertTrue(layout.contains("""android:id="@+id/tvFanState""""))
+        assertTrue(layout.contains("""@string/hud_fan_up"""))
+        assertTrue(layout.contains("""@string/hud_fan_down"""))
+    }
+
+    @Test
     fun zoneTilesKeepGlassAndAccentInsteadOfOpaqueFills() {
         val hud = readRepoFile("src/main/java/io/github/avikulin/thud/service/HUDDisplayManager.kt")
         assertTrue(hud.contains("HudGlassTiles.apply(box, zoneColors"))
