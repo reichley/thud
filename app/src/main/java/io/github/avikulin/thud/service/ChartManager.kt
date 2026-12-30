@@ -269,6 +269,7 @@ class ChartManager(
 
         // Right side: metrics chart or course panel in the same slot
         val chart = chartView ?: WorkoutChart(context).apply {
+            fillsBackground = false
             applyUserSettings(WorkoutChart.ChartUserSettings(
                 lthrBpm = state.userLthrBpm,
                 ftpWatts = state.userFtpWatts,
@@ -285,6 +286,7 @@ class ChartManager(
             setZoomMode(zoomMode)
             setZoomTimeframeMinutes(state.chartZoomTimeframeMinutes)
         }.also { chartView = it }
+        chart.fillsBackground = false
 
         val plotParams = LinearLayout.LayoutParams(
             totalWidth - toggleWidth,

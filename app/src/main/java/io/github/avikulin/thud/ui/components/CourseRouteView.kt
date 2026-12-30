@@ -27,10 +27,6 @@ class CourseRouteView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    private val backgroundPaint = Paint().apply {
-        color = ContextCompat.getColor(context, R.color.chart_background)
-        style = Paint.Style.FILL
-    }
     private val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.text_label_dim)
         textAlign = Paint.Align.CENTER
@@ -78,7 +74,6 @@ class CourseRouteView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
         val current = track
         if (current == null || current.points.size < 2) {
             canvas.drawText(

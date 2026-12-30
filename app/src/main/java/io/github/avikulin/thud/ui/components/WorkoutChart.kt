@@ -37,8 +37,10 @@ import kotlin.math.max
  * turns that line on only while Tymewear is connected; this view does not check sensors.
  *
  * Can be used in two modes:
- * 1. Live mode (ChartManager overlay): Use setPlannedSegments() + setData() for live telemetry
- * 2. Preview mode (Editor): Use setSteps() for static workout visualization
+ * 1. Live mode (ChartManager overlay): Use setPlannedSegments() + setData() for live telemetry.
+ *    The overlay container already paints the shared glass fill, so [fillsBackground] is off.
+ * 2. Preview mode (Editor): Use setSteps() for static workout visualization.
+ *    [fillsBackground] stays on so the preview keeps its own chart fill.
  */
 class WorkoutChart @JvmOverloads constructor(
     context: Context,
@@ -119,6 +121,12 @@ class WorkoutChart @JvmOverloads constructor(
     var showHrLine = true
     var showPowerLine = true
     var showVeLine = false
+
+    /**
+     * When true, [onDraw] paints [R.color.chart_background] under the series.
+     * The live overlay turns this off so the plot matches the workout-panel glass.
+     */
+    var fillsBackground: Boolean = true
 
     // Current time range in minutes
     private var timeRangeMinutes = INITIAL_TIME_RANGE_MINUTES
@@ -1831,8 +1839,10 @@ class WorkoutChart @JvmOverloads constructor(
         cachedDynamicSegmentTimes = computeDynamicSegmentTimes()
 
         // Per spec Section 4.4, layers are drawn bottom to top:
-        // 1. Background
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+        // 1. Background (editor / standalone). Live overlay leaves this to the glass container.
+        if (fillsBackground) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+        }
 
         // 1.5. Phase backgrounds (subtle tint for warmup/cooldown regions)
         drawPhaseBackgrounds(canvas)

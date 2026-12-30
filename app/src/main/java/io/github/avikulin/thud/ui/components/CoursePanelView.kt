@@ -38,7 +38,7 @@ class CoursePanelView @JvmOverloads constructor(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(ContextCompat.getColor(context, R.color.chart_background))
+        // Glass fill comes from the chart overlay container, same as the metrics plot.
         val pad = resources.getDimensionPixelSize(R.dimen.course_panel_padding)
 
         titleView = TextView(context).apply {
