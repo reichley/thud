@@ -24,7 +24,7 @@ class GarminMorningWorkoutImportTest {
     )
 
     @Test
-    fun morningWorkoutKeepsRunPaceRangeAsMidpointAndDefaultsTheRest() {
+    fun morningWorkoutKeepsRunPaceRangeAsMidpointAndGivesHrRestTheEasyPace() {
         val converted = GarminWorkoutConverter.convert(morningWorkoutJson(), profile)!!
         val steps = converted.steps
         assertEquals(12, steps.size)
@@ -49,7 +49,8 @@ class GarminMorningWorkoutImportTest {
         val rest = steps[2]
         assertEquals(StepType.REST, rest.type)
         assertEquals(60, rest.durationSeconds)
-        assertEquals(0.0, rest.paceTargetKph, 0.0)
+        // HR-only recoveries take the warm-up easy pace so the belt does not crawl at 0.0.
+        assertEquals(warmup.paceTargetKph, rest.paceTargetKph, 1e-9)
         assertEquals(AutoAdjustMode.HR, rest.autoAdjustMode)
         assertEquals(79.0, rest.hrTargetMinPercent!!, 0.05)
         assertEquals(86.2, rest.hrTargetMaxPercent!!, 0.05)
