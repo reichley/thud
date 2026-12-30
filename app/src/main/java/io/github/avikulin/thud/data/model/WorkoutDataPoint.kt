@@ -33,7 +33,13 @@ data class WorkoutDataPoint(
     val tymeBreathRateBrpm: Double = 0.0,
     val tymeTidalVolume: Int = 0,
     val tymeMinuteVolume: Double = 0.0,
-    val tymeDeviceName: String = ""
+    val tymeDeviceName: String = "",
+    // Course Mode GPS stamped at record time so FIT export and the end-of-run
+    // map follow the live route, including a mid-run drop-in seek.
+    val courseLatitude: Double? = null,
+    val courseLongitude: Double? = null,
+    val courseElevationM: Double? = null,
+    val courseDistanceM: Double? = null
 ) {
     fun hasTymewearSample(): Boolean = tymeTimestampTicks >= 0L
 }

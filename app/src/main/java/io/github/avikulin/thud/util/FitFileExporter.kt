@@ -542,7 +542,8 @@ class FitFileExporter(private val context: Context?) {
             avgStrydSpeedKph = agg.avgStrydSpeedKph,
             strydDevFields = strydDevFields,
             tymeDevFields = tymeDevFields,
-            treadmillDevFields = treadmillDevFields
+            treadmillDevFields = treadmillDevFields,
+            workoutData = workoutData
         )
 
         // 10. Time in Zone message (HR zone time distribution)
@@ -559,6 +560,24 @@ class FitFileExporter(private val context: Context?) {
         writeActivityMessage(encoder, startTimeMs, totalDurationMs, totalTimerMs)
 
         encoder.close()
+    }
+
+    private fun applyLapCoursePositions(lap: LapMesg, lapData: List<WorkoutDataPoint>) {
+        val start = CourseGps.firstFix(lapData) ?: return
+        val end = CourseGps.lastFix(lapData) ?: start
+        lap.setStartPositionLat(CourseGps.degreesToSemicircles(start.courseLatitude!!))
+        lap.setStartPositionLong(CourseGps.degreesToSemicircles(start.courseLongitude!!))
+        lap.setEndPositionLat(CourseGps.degreesToSemicircles(end.courseLatitude!!))
+        lap.setEndPositionLong(CourseGps.degreesToSemicircles(end.courseLongitude!!))
+    }
+
+    private fun applySessionCoursePositions(session: SessionMesg, workoutData: List<WorkoutDataPoint>) {
+        val start = CourseGps.firstFix(workoutData) ?: return
+        val end = CourseGps.lastFix(workoutData) ?: start
+        session.setStartPositionLat(CourseGps.degreesToSemicircles(start.courseLatitude!!))
+        session.setStartPositionLong(CourseGps.degreesToSemicircles(start.courseLongitude!!))
+        session.setEndPositionLat(CourseGps.degreesToSemicircles(end.courseLatitude!!))
+        session.setEndPositionLong(CourseGps.degreesToSemicircles(end.courseLongitude!!))
     }
 
     /**
@@ -913,7 +932,8 @@ class FitFileExporter(private val context: Context?) {
             strydDevFields = strydDevFields,
             avgTymeMinuteVolume = agg.avgTymeMinuteVolume,
             tymeDevFields = tymeDevFields,
-            treadmillDevFields = treadmillDevFields
+            treadmillDevFields = treadmillDevFields,
+            lapData = lapData
         )
     }
 
@@ -1516,9 +1536,20 @@ class FitFileExporter(private val context: Context?) {
         // Grade (percent) - treadmill incline
         record.setGrade(dataPoint.inclinePercent.toFloat())
 
-        // Altitude - calculate cumulative ascent as fake altitude for visualization
-        // (Treadmills don't have GPS altitude, but we can show elevation gain)
-        record.setEnhancedAltitude(dataPoint.elevationGainM.toFloat())
+        // Course Mode stamps real GPX coordinates and elevation on each sample.
+        // Non-course runs keep cumulative climb as a fake altitude for charts.
+        if (CourseGps.hasFix(dataPoint)) {
+            record.setPositionLat(CourseGps.degreesToSemicircles(dataPoint.courseLatitude!!))
+            record.setPositionLong(CourseGps.degreesToSemicircles(dataPoint.courseLongitude!!))
+            val courseEle = dataPoint.courseElevationM
+            if (courseEle != null && courseEle.isFinite()) {
+                record.setEnhancedAltitude(courseEle.toFloat())
+            } else {
+                record.setEnhancedAltitude(dataPoint.elevationGainM.toFloat())
+            }
+        } else {
+            record.setEnhancedAltitude(dataPoint.elevationGainM.toFloat())
+        }
 
         // Running power from foot pod (watts)
         if (dataPoint.powerWatts > 0) {
@@ -1672,7 +1703,8 @@ class FitFileExporter(private val context: Context?) {
         strydDevFields: StrydDevFields? = null,
         avgTymeMinuteVolume: Double = 0.0,
         tymeDevFields: TymewearDevFields? = null,
-        treadmillDevFields: TreadmillSpeedDevFields? = null
+        treadmillDevFields: TreadmillSpeedDevFields? = null,
+        lapData: List<WorkoutDataPoint> = emptyList()
     ) {
         val lap = LapMesg()
         lap.setMessageIndex(messageIndex)
@@ -1721,6 +1753,7 @@ class FitFileExporter(private val context: Context?) {
         lap.setSport(Sport.RUNNING)
         lap.setSubSport(SubSport.TREADMILL)
         lap.setIntensity(intensity)
+        applyLapCoursePositions(lap, lapData)
 
         // Link lap to workout step (critical for Garmin/Stryd to recognize structured workouts)
         if (wktStepIndex != null) {
@@ -1774,7 +1807,8 @@ class FitFileExporter(private val context: Context?) {
         avgStrydSpeedKph: Double = 0.0,
         strydDevFields: StrydDevFields? = null,
         tymeDevFields: TymewearDevFields? = null,
-        treadmillDevFields: TreadmillSpeedDevFields? = null
+        treadmillDevFields: TreadmillSpeedDevFields? = null,
+        workoutData: List<WorkoutDataPoint> = emptyList()
     ) {
         val session = SessionMesg()
         session.setTimestamp(DateTime(toFitTimestamp(endTimeMs)))
@@ -1825,6 +1859,7 @@ class FitFileExporter(private val context: Context?) {
 
         session.setSport(Sport.RUNNING)
         session.setSubSport(SubSport.TREADMILL)
+        applySessionCoursePositions(session, workoutData)
         session.setFirstLapIndex(0)
         session.setNumLaps(numLaps)
         session.setEvent(Event.SESSION)

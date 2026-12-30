@@ -294,6 +294,14 @@ class RunPersistenceManager(
                         put("tmv", dp.tymeMinuteVolume)
                         if (dp.tymeDeviceName.isNotEmpty()) put("tdn", dp.tymeDeviceName)
                     }
+                    val courseLat = dp.courseLatitude
+                    val courseLon = dp.courseLongitude
+                    if (courseLat != null && courseLon != null) {
+                        put("clat", courseLat)
+                        put("clon", courseLon)
+                        dp.courseElevationM?.let { put("cele", it) }
+                        dp.courseDistanceM?.let { put("cdi", it) }
+                    }
                 })
             }
         }
@@ -415,7 +423,11 @@ class RunPersistenceManager(
                 tymeBreathRateBrpm = dp.optDouble("tbr", 0.0),
                 tymeTidalVolume = dp.optInt("ttv", 0),
                 tymeMinuteVolume = dp.optDouble("tmv", 0.0),
-                tymeDeviceName = dp.optString("tdn", "")
+                tymeDeviceName = dp.optString("tdn", ""),
+                courseLatitude = if (dp.has("clat")) dp.getDouble("clat") else null,
+                courseLongitude = if (dp.has("clon")) dp.getDouble("clon") else null,
+                courseElevationM = if (dp.has("cele")) dp.getDouble("cele") else null,
+                courseDistanceM = if (dp.has("cdi")) dp.getDouble("cdi") else null
             )
         }
     }
