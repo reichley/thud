@@ -48,6 +48,11 @@ class WorkoutExecutionEngine(
         // Auto-cooldown settings when planned steps complete
         private const val AUTO_COOLDOWN_SPEED_KPH = 4.0
         private const val AUTO_COOLDOWN_INCLINE_PERCENT = 0.0
+
+        // Belt is treated as matching the last engine command inside these bands.
+        // A later divergence is a manual console/HUD change.
+        private const val SPEED_MATCH_TOLERANCE_KPH = 0.2
+        private const val INCLINE_MATCH_TOLERANCE_PERCENT = 0.3
     }
 
     // State
@@ -95,17 +100,27 @@ class WorkoutExecutionEngine(
     private var currentHeartRateBpm: Double = 0.0
     private var currentPowerWatts: Double = 0.0  // Incline-adjusted power from Stryd
 
-    // Adjustment coefficients/offsets - apply to all step targets when executing
-    // Calculated from reported speed/incline vs step target
-    // Modified by HR auto-adjust or manual button presses
+    // Live coefficients for the current step. HR/power auto-adjust and manual
+    // changes both update these so the belt follows the current step.
     private var speedAdjustmentCoefficient: Double = 1.0
     private var inclineAdjustmentOffset: Double = 0.0  // Additive: effective = target + offset
     private var hasReachedTargetSpeed: Boolean = false  // Don't calc coefficient during initial acceleration
     private var hasReachedTargetIncline: Boolean = false  // Don't calc offset during incline transition
     private var inclineSettledAtMs: Long = 0  // Timestamp when incline first reached target (cooldown start)
 
+    // Manual-only carry-over. Auto-adjust never writes these, so a later step
+    // cannot start above or below plan unless the runner changed the belt.
+    private var manualSpeedCoefficient: Double = 1.0
+    private var manualInclineOffset: Double = 0.0
+    private var engineCommandedSpeedKph: Double = 0.0
+    private var engineCommandedInclinePercent: Double = 0.0
+    private var beltMatchedSpeedCommand: Boolean = false
+    private var beltMatchedInclineCommand: Boolean = false
+    private val manualSpeedByKind: MutableMap<StepType, Double> = mutableMapOf()
+    private val manualInclineByKind: MutableMap<StepType, Double> = mutableMapOf()
+
     // Per-step coefficient scoping (ONE_STEP mode)
-    // Key: stepIdentityKey, Value: (speedCoeff, inclineOffset)
+    // Key: stepIdentityKey, Value: (manualSpeedCoeff, manualInclineOffset)
     private var adjustmentScope: AdjustmentScope = AdjustmentScope.ALL_STEPS
     private val stepCoefficients: MutableMap<String, Pair<Double, Double>> = mutableMapOf()
 
@@ -132,7 +147,10 @@ class WorkoutExecutionEngine(
             return false
         }
 
-        val workoutWithSteps = repository.getWorkoutWithSteps(workoutId)
+        val workoutWithSteps = repository.repairZeroHrRecoveryPaces(
+            workoutId,
+            stateHolder.thresholdPaceKph
+        )
         if (workoutWithSteps == null) {
             Log.e(TAG, "Workout not found: $workoutId")
             emitEvent(WorkoutEvent.Error("Workout not found"))
@@ -154,6 +172,8 @@ class WorkoutExecutionEngine(
         currentStepIndex = -1
         adjustmentScope = workout.adjustmentScope
         stepCoefficients.clear()
+        manualSpeedByKind.clear()
+        manualInclineByKind.clear()
 
         // All steps are "main" when loaded without stitching
         warmupStepCount = 0
@@ -218,6 +238,8 @@ class WorkoutExecutionEngine(
         currentStepIndex = -1
         adjustmentScope = workout.adjustmentScope
         stepCoefficients.clear()
+        manualSpeedByKind.clear()
+        manualInclineByKind.clear()
 
         Log.d(TAG, "Loaded stitched workout: ${workout.name} — " +
             "warmup=$warmupStepCount, main=$mainStepCount, cooldown=$cooldownStepCount " +
@@ -318,6 +340,8 @@ class WorkoutExecutionEngine(
         // Calculate effective pace/incline using the adjustment coefficients
         val effectivePace = getEffectiveSpeed(step)
         val effectiveIncline = getEffectiveIncline(step)
+        noteEngineSpeedCommand(effectivePace)
+        noteEngineInclineCommand(effectiveIncline)
         val isAdjustmentActive = speedAdjustmentCoefficient != 1.0 || inclineAdjustmentOffset != 0.0
 
         _state.value = WorkoutExecutionState.Running(
@@ -519,10 +543,14 @@ class WorkoutExecutionEngine(
                 }
             }
 
-            // Calculate new coefficient: actual / base target
-            if (baseTarget > 0) {
+            // Calculate new coefficient: actual / base target.
+            // A zero or non-finite plan must not write Inf/NaN into the coefficient.
+            if (baseTarget > 0.0 && baseTarget.isFinite() && actualSpeedKph.isFinite()) {
                 val oldCoefficient = speedAdjustmentCoefficient
-                speedAdjustmentCoefficient = actualSpeedKph / baseTarget
+                val newCoefficient = actualSpeedKph / baseTarget
+                if (newCoefficient.isFinite() && newCoefficient > 0.0) {
+                    speedAdjustmentCoefficient = newCoefficient
+                }
 
                 // Emit event if coefficient changed significantly (more than 1%)
                 if (kotlin.math.abs(speedAdjustmentCoefficient - oldCoefficient) > 0.01) {
@@ -531,6 +559,8 @@ class WorkoutExecutionEngine(
                     emitEvent(WorkoutEvent.EffortAdjusted("speed", speedAdjustmentCoefficient, displayStr))
                     Log.d(TAG, "Speed coefficient changed: $oldCoefficient -> $speedAdjustmentCoefficient ($displayStr)")
                 }
+
+                noteManualSpeedIfBeltDiverged(actualSpeedKph, baseTarget)
             }
         }
 
@@ -550,6 +580,12 @@ class WorkoutExecutionEngine(
             }
         }
 
+        if (!beltMatchedInclineCommand &&
+            kotlin.math.abs(actualInclinePercent - engineCommandedInclinePercent) <= INCLINE_MATCH_TOLERANCE_PERCENT
+        ) {
+            beltMatchedInclineCommand = true
+        }
+
         // Cooldown: ignore offset updates for 1s after settling to flush stale telemetry
         val msSinceSettled = System.currentTimeMillis() - inclineSettledAtMs
         if (inclineSettledAtMs > 0 && msSinceSettled < 1000) {
@@ -565,6 +601,8 @@ class WorkoutExecutionEngine(
             emitEvent(WorkoutEvent.EffortAdjusted("incline", newOffset, displayStr))
             Log.d(TAG, "Incline offset changed: $oldOffset -> $inclineAdjustmentOffset ($displayStr)")
         }
+
+        noteManualInclineIfBeltDiverged(actualInclinePercent)
     }
 
     /**
@@ -721,6 +759,7 @@ class WorkoutExecutionEngine(
                 val effectiveSpeed = newBase * speedAdjustmentCoefficient
                 if (effectiveSpeed != lastCommandedProgressionSpeed) {
                     lastCommandedProgressionSpeed = effectiveSpeed
+                    noteEngineSpeedCommand(effectiveSpeed)
                     val direction = if ((step.paceEndTargetKph ?: 0.0) > step.paceTargetKph) "up" else "down"
                     emitEvent(WorkoutEvent.SpeedAdjusted(effectiveSpeed, direction, "progression"))
                 }
@@ -755,48 +794,15 @@ class WorkoutExecutionEngine(
             return
         }
 
-        // Coefficient reset at phase boundaries
+        // Save the outgoing step's manual adjustments, then load what the next
+        // step is allowed to start with. HR/power changes stay on the step that
+        // produced them.
         val previousIndex = currentStepIndex
         if (previousIndex >= 0) {
-            val crossingWarmupToMain = isWarmupStep(previousIndex) && isMainStep(index)
-            val crossingMainToCooldown = isMainStep(previousIndex) && isCooldownStep(index)
-            if (crossingWarmupToMain || crossingMainToCooldown) {
-                val fromPhase = if (crossingWarmupToMain) "warmup" else "main"
-                val toPhase = if (crossingWarmupToMain) "main" else "cooldown"
-                Log.d(TAG, "Phase boundary crossed ($fromPhase -> $toPhase): resetting coefficients")
-                speedAdjustmentCoefficient = 1.0
-                inclineAdjustmentOffset = 0.0
-                hasReachedTargetSpeed = false
-                hasReachedTargetIncline = false
-                inclineSettledAtMs = 0
-                currentProgressionBaseSpeed = 0.0
-                lastCommandedProgressionSpeed = 0.0
-                stepCoefficients.clear()
-            }
-        }
-
-        // ONE_STEP mode: save current step's coefficients, load next step's
-        if (adjustmentScope == AdjustmentScope.ONE_STEP && previousIndex >= 0) {
-            val prevStep = executionSteps.getOrNull(previousIndex)
-            if (prevStep != null && prevStep.stepIdentityKey.isNotEmpty()) {
-                stepCoefficients[prevStep.stepIdentityKey] = Pair(
-                    speedAdjustmentCoefficient, inclineAdjustmentOffset
-                )
-            }
-            val nextStep = executionSteps[index]
-            if (nextStep.stepIdentityKey.isNotEmpty()) {
-                val saved = stepCoefficients[nextStep.stepIdentityKey]
-                if (saved != null) {
-                    speedAdjustmentCoefficient = saved.first
-                    inclineAdjustmentOffset = saved.second
-                    Log.d(TAG, "ONE_STEP: restored adjustments for '${nextStep.stepIdentityKey}': " +
-                        "speed=${"%.2f".format(saved.first)}, inclineOffset=${"%.1f".format(saved.second)}")
-                } else {
-                    speedAdjustmentCoefficient = 1.0
-                    inclineAdjustmentOffset = 0.0
-                    Log.d(TAG, "ONE_STEP: fresh adjustments for '${nextStep.stepIdentityKey}'")
-                }
-            }
+            saveOutgoingManualAdjustments(previousIndex)
+            applyCarryOverForStep(previousIndex, index)
+        } else {
+            resetLiveAndManualAdjustments()
         }
 
         currentStepIndex = index
@@ -859,8 +865,10 @@ class WorkoutExecutionEngine(
         }
 
         // Calculate effective targets with adjustment coefficients/offsets
-        val effectivePaceKph = step.paceTargetKph * speedAdjustmentCoefficient
-        val effectiveInclinePercent = step.inclineTargetPercent + inclineAdjustmentOffset
+        val effectivePaceKph = safeEffectiveSpeed(step)
+        val effectiveInclinePercent = getEffectiveIncline(step)
+        noteEngineSpeedCommand(effectivePaceKph)
+        noteEngineInclineCommand(effectiveInclinePercent)
 
         // Emit event with effective values
         emitEvent(WorkoutEvent.StepStarted(step, effectivePaceKph, effectiveInclinePercent))
@@ -1044,6 +1052,7 @@ class WorkoutExecutionEngine(
     ) {
         when (result) {
             is AdjustmentController.AdjustmentResult.AdjustSpeed -> {
+                noteEngineSpeedCommand(result.newSpeedKph)
                 emitEvent(WorkoutEvent.SpeedAdjusted(
                     newSpeedKph = result.newSpeedKph,
                     direction = result.direction,
@@ -1058,6 +1067,7 @@ class WorkoutExecutionEngine(
                 // would compute the same floor value repeatedly.
                 val newOffset = result.newInclinePercent - step.inclineTargetPercent
                 inclineAdjustmentOffset = newOffset
+                noteEngineInclineCommand(result.newInclinePercent)
                 // Re-arm the settling guard — treadmill needs to transition to the new incline
                 hasReachedTargetIncline = false
                 inclineSettledAtMs = 0
@@ -1262,6 +1272,12 @@ class WorkoutExecutionEngine(
         stepStartDistanceKm = 0.0
         speedAdjustmentCoefficient = 1.0
         inclineAdjustmentOffset = 0.0
+        manualSpeedCoefficient = 1.0
+        manualInclineOffset = 0.0
+        engineCommandedSpeedKph = 0.0
+        engineCommandedInclinePercent = 0.0
+        beltMatchedSpeedCommand = false
+        beltMatchedInclineCommand = false
         hasReachedTargetSpeed = false
         hasReachedTargetIncline = false
         inclineSettledAtMs = 0
@@ -1269,6 +1285,8 @@ class WorkoutExecutionEngine(
         lastCommandedProgressionSpeed = 0.0
         adjustmentScope = AdjustmentScope.ALL_STEPS
         stepCoefficients.clear()
+        manualSpeedByKind.clear()
+        manualInclineByKind.clear()
         adjustmentController.reset()
         wasHrOutOfRange = false
     }
@@ -1340,11 +1358,192 @@ class WorkoutExecutionEngine(
         }
     }
 
+    private fun safeEffectiveSpeed(step: ExecutionStep): Double {
+        val base = getProgressionBaseSpeed(step)
+        val coeff = if (speedAdjustmentCoefficient.isFinite() && speedAdjustmentCoefficient > 0.0) {
+            speedAdjustmentCoefficient
+        } else {
+            1.0
+        }
+        val effective = base * coeff
+        return if (effective.isFinite() && effective >= 0.0) effective else 0.0
+    }
+
+    private fun finiteOrDefault(value: Double, default: Double): Double {
+        return if (value.isFinite()) value else default
+    }
+
+    private fun resetLiveAndManualAdjustments() {
+        speedAdjustmentCoefficient = 1.0
+        inclineAdjustmentOffset = 0.0
+        manualSpeedCoefficient = 1.0
+        manualInclineOffset = 0.0
+        beltMatchedSpeedCommand = false
+        beltMatchedInclineCommand = false
+    }
+
+    private fun saveOutgoingManualAdjustments(previousIndex: Int) {
+        val prevStep = executionSteps.getOrNull(previousIndex) ?: return
+        manualSpeedByKind[prevStep.type] = manualSpeedCoefficient
+        manualInclineByKind[prevStep.type] = manualInclineOffset
+        if (adjustmentScope == AdjustmentScope.ONE_STEP && prevStep.stepIdentityKey.isNotEmpty()) {
+            stepCoefficients[prevStep.stepIdentityKey] = Pair(
+                manualSpeedCoefficient, manualInclineOffset
+            )
+        }
+    }
+
+    private fun applyCarryOverForStep(previousIndex: Int, nextIndex: Int) {
+        val previousStep = executionSteps.getOrNull(previousIndex)
+        val nextStep = executionSteps[nextIndex]
+        val crossingWarmupToMain = isWarmupBoundary(previousIndex, nextIndex)
+        val crossingMainToCooldown = isCooldownBoundary(previousIndex, nextIndex)
+        if (crossingWarmupToMain || crossingMainToCooldown) {
+            val fromPhase = if (crossingWarmupToMain) "warmup" else "main"
+            val toPhase = if (crossingWarmupToMain) "main" else "cooldown"
+            Log.d(TAG, "Phase boundary crossed ($fromPhase -> $toPhase): resetting adjustments")
+            resetLiveAndManualAdjustments()
+            currentProgressionBaseSpeed = 0.0
+            lastCommandedProgressionSpeed = 0.0
+            stepCoefficients.clear()
+            manualSpeedByKind.clear()
+            manualInclineByKind.clear()
+            return
+        }
+
+        val carried = carriedManualAdjustments(previousStep, nextStep)
+        manualSpeedCoefficient = carried.first
+        manualInclineOffset = carried.second
+        speedAdjustmentCoefficient = manualSpeedCoefficient
+        inclineAdjustmentOffset = manualInclineOffset
+        beltMatchedSpeedCommand = false
+        beltMatchedInclineCommand = false
+        Log.d(TAG, "Carry-over into ${nextStep.displayName}: " +
+            "speed=${"%.2f".format(manualSpeedCoefficient)}, inclineOffset=${"%.1f".format(manualInclineOffset)}")
+    }
+
+    private fun carriedManualAdjustments(
+        previousStep: ExecutionStep?,
+        nextStep: ExecutionStep
+    ): Pair<Double, Double> {
+        if (adjustmentScope == AdjustmentScope.ONE_STEP) {
+            if (nextStep.stepIdentityKey.isEmpty()) return Pair(1.0, 0.0)
+            val saved = stepCoefficients[nextStep.stepIdentityKey]
+            return if (saved != null) saved else Pair(1.0, 0.0)
+        }
+
+        // ALL_STEPS: a manual change may follow later steps of the same kind only.
+        if (previousStep != null && previousStep.type == nextStep.type) {
+            return Pair(manualSpeedCoefficient, manualInclineOffset)
+        }
+        val savedSpeed = manualSpeedByKind[nextStep.type] ?: 1.0
+        val savedIncline = manualInclineByKind[nextStep.type] ?: 0.0
+        return Pair(savedSpeed, savedIncline)
+    }
+
+    private fun previewCarryOver(
+        step: ExecutionStep,
+        currentStep: ExecutionStep?
+    ): Pair<Double, Double> {
+        if (currentStep == null) return Pair(1.0, 0.0)
+        if (step.type == StepType.WARMUP && currentStep.type != StepType.WARMUP) return Pair(1.0, 0.0)
+        if (step.type == StepType.COOLDOWN && currentStep.type != StepType.COOLDOWN) return Pair(1.0, 0.0)
+        if (currentStep.type == StepType.WARMUP && step.type != StepType.WARMUP) return Pair(1.0, 0.0)
+        if (currentStep.type != StepType.COOLDOWN && step.type == StepType.COOLDOWN) return Pair(1.0, 0.0)
+        return carriedManualAdjustments(currentStep, step)
+    }
+
+    private fun isWarmupBoundary(previousIndex: Int, nextIndex: Int): Boolean {
+        if (isWarmupStep(previousIndex) && isMainStep(nextIndex)) return true
+        val previousType = executionSteps.getOrNull(previousIndex)?.type
+        val nextType = executionSteps.getOrNull(nextIndex)?.type
+        return previousType == StepType.WARMUP && nextType != StepType.WARMUP
+    }
+
+    private fun isCooldownBoundary(previousIndex: Int, nextIndex: Int): Boolean {
+        if (isMainStep(previousIndex) && isCooldownStep(nextIndex)) return true
+        val previousType = executionSteps.getOrNull(previousIndex)?.type
+        val nextType = executionSteps.getOrNull(nextIndex)?.type
+        return previousType != StepType.COOLDOWN && nextType == StepType.COOLDOWN
+    }
+
+    private fun noteEngineSpeedCommand(speedKph: Double) {
+        engineCommandedSpeedKph = speedKph
+        beltMatchedSpeedCommand = false
+    }
+
+    private fun noteEngineInclineCommand(inclinePercent: Double) {
+        engineCommandedInclinePercent = inclinePercent
+        beltMatchedInclineCommand = false
+    }
+
+    private fun noteManualSpeedIfBeltDiverged(actualSpeedKph: Double, baseTarget: Double) {
+        if (baseTarget <= 0.0) return
+        if (!beltMatchedSpeedCommand) {
+            if (kotlin.math.abs(actualSpeedKph - engineCommandedSpeedKph) <= SPEED_MATCH_TOLERANCE_KPH) {
+                beltMatchedSpeedCommand = true
+            }
+            return
+        }
+        if (kotlin.math.abs(actualSpeedKph - engineCommandedSpeedKph) > SPEED_MATCH_TOLERANCE_KPH) {
+            val manual = actualSpeedKph / baseTarget
+            if (manual.isFinite() && manual > 0.0) {
+                manualSpeedCoefficient = manual
+                engineCommandedSpeedKph = actualSpeedKph
+                beltMatchedSpeedCommand = true
+                Log.d(TAG, "Manual speed change: actual=$actualSpeedKph, manualCoeff=$manualSpeedCoefficient")
+            }
+        }
+    }
+
+    private fun noteManualInclineIfBeltDiverged(actualInclinePercent: Double) {
+        if (!beltMatchedInclineCommand) {
+            if (kotlin.math.abs(actualInclinePercent - engineCommandedInclinePercent) <= INCLINE_MATCH_TOLERANCE_PERCENT) {
+                beltMatchedInclineCommand = true
+            }
+            return
+        }
+        if (kotlin.math.abs(actualInclinePercent - engineCommandedInclinePercent) > INCLINE_MATCH_TOLERANCE_PERCENT) {
+            val step = executionSteps.getOrNull(currentStepIndex) ?: return
+            manualInclineOffset = actualInclinePercent - step.inclineTargetPercent
+            engineCommandedInclinePercent = actualInclinePercent
+            beltMatchedInclineCommand = true
+            Log.d(TAG, "Manual incline change: actual=$actualInclinePercent, manualOffset=$manualInclineOffset")
+        }
+    }
+
+    private fun restoreManualCarryOver(state: EnginePersistenceState) {
+        manualSpeedByKind.clear()
+        manualInclineByKind.clear()
+        state.manualSpeedByKind?.forEach { (name, value) ->
+            runCatching { StepType.valueOf(name) }.getOrNull()?.let { type ->
+                if (value.isFinite() && value > 0.0) manualSpeedByKind[type] = value
+            }
+        }
+        state.manualInclineByKind?.forEach { (name, value) ->
+            runCatching { StepType.valueOf(name) }.getOrNull()?.let { type ->
+                if (value.isFinite()) manualInclineByKind[type] = value
+            }
+        }
+
+        if (state.manualSpeedCoefficient != null && state.manualSpeedCoefficient.isFinite() &&
+            state.manualSpeedCoefficient > 0.0
+        ) {
+            manualSpeedCoefficient = state.manualSpeedCoefficient
+        } else {
+            // Older saves only stored the live coefficient. Keep it on the current
+            // step, but do not carry a faster-than-plan value forward.
+            manualSpeedCoefficient = if (speedAdjustmentCoefficient <= 1.0) speedAdjustmentCoefficient else 1.0
+        }
+        manualInclineOffset = state.manualInclineOffset ?: 0.0
+        if (!manualInclineOffset.isFinite()) manualInclineOffset = 0.0
+    }
+
     /**
      * Get effective speed for a step (base target * coefficient).
      * For progression steps, the base target changes dynamically over time.
      */
-    fun getEffectiveSpeed(step: ExecutionStep): Double = getProgressionBaseSpeed(step) * speedAdjustmentCoefficient
+    fun getEffectiveSpeed(step: ExecutionStep): Double = safeEffectiveSpeed(step)
 
     /**
      * Get effective incline for a step (base target + offset).
@@ -1358,10 +1557,18 @@ class WorkoutExecutionEngine(
     fun resetAdjustmentCoefficients() {
         speedAdjustmentCoefficient = 1.0
         inclineAdjustmentOffset = 0.0
-        if (adjustmentScope == AdjustmentScope.ONE_STEP && currentStepIndex >= 0) {
+        manualSpeedCoefficient = 1.0
+        manualInclineOffset = 0.0
+        if (currentStepIndex >= 0) {
             val step = executionSteps.getOrNull(currentStepIndex)
-            if (step != null && step.stepIdentityKey.isNotEmpty()) {
-                stepCoefficients[step.stepIdentityKey] = Pair(1.0, 0.0)
+            if (step != null) {
+                manualSpeedByKind[step.type] = 1.0
+                manualInclineByKind[step.type] = 0.0
+                if (adjustmentScope == AdjustmentScope.ONE_STEP && step.stepIdentityKey.isNotEmpty()) {
+                    stepCoefficients[step.stepIdentityKey] = Pair(1.0, 0.0)
+                }
+                noteEngineSpeedCommand(safeEffectiveSpeed(step))
+                noteEngineInclineCommand(getEffectiveIncline(step))
             }
         }
         Log.d(TAG, "Reset adjustment coefficients (speed=1.0, inclineOffset=0.0)")
@@ -1378,17 +1585,17 @@ class WorkoutExecutionEngine(
      * so the chart can apply them to all segments sharing the same identity key.
      */
     fun getStepCoefficients(): Map<String, Pair<Double, Double>> {
-        val snapshot = stepCoefficients.toMutableMap()
-        // Overlay the current step's live coefficients into the map
-        // so other segments with the same identity key (e.g., Run 3/4 while on Run 2/4)
-        // see the up-to-date values, not the stale value from last departure
-        if (currentStepIndex >= 0) {
-            val currentStep = executionSteps.getOrNull(currentStepIndex)
-            if (currentStep != null && currentStep.stepIdentityKey.isNotEmpty()) {
-                snapshot[currentStep.stepIdentityKey] = Pair(
-                    speedAdjustmentCoefficient, inclineAdjustmentOffset
-                )
-            }
+        val snapshot = mutableMapOf<String, Pair<Double, Double>>()
+        val currentStep = executionSteps.getOrNull(currentStepIndex)
+        for (step in executionSteps) {
+            if (step.stepIdentityKey.isEmpty()) continue
+            snapshot[step.stepIdentityKey] = previewCarryOver(step, currentStep)
+        }
+        // Current step shows the live coefficient, including HR/power auto-adjust.
+        if (currentStep != null && currentStep.stepIdentityKey.isNotEmpty()) {
+            snapshot[currentStep.stepIdentityKey] = Pair(
+                speedAdjustmentCoefficient, inclineAdjustmentOffset
+            )
         }
         return snapshot
     }
@@ -1421,7 +1628,11 @@ class WorkoutExecutionEngine(
             hasReachedTargetIncline = hasReachedTargetIncline,
             currentProgressionBaseSpeed = currentProgressionBaseSpeed,
             adjustmentScope = adjustmentScope,
-            stepCoefficients = if (adjustmentScope == AdjustmentScope.ONE_STEP) stepCoefficients.toMap() else null
+            stepCoefficients = if (adjustmentScope == AdjustmentScope.ONE_STEP) stepCoefficients.toMap() else null,
+            manualSpeedCoefficient = manualSpeedCoefficient,
+            manualInclineOffset = manualInclineOffset,
+            manualSpeedByKind = manualSpeedByKind.mapKeys { it.key.name },
+            manualInclineByKind = manualInclineByKind.mapKeys { it.key.name }
         )
     }
 
@@ -1456,8 +1667,8 @@ class WorkoutExecutionEngine(
         workoutStartDistanceKm = state.workoutStartDistanceKm
         stepStartDistanceKm = state.stepStartDistanceKm
         lastDistanceKm = state.lastDistanceKm
-        speedAdjustmentCoefficient = state.speedAdjustmentCoefficient
-        inclineAdjustmentOffset = state.inclineAdjustmentOffset
+        speedAdjustmentCoefficient = finiteOrDefault(state.speedAdjustmentCoefficient, 1.0)
+        inclineAdjustmentOffset = finiteOrDefault(state.inclineAdjustmentOffset, 0.0)
         hasReachedTargetSpeed = state.hasReachedTargetSpeed
         hasReachedTargetIncline = state.hasReachedTargetIncline
         currentProgressionBaseSpeed = state.currentProgressionBaseSpeed
@@ -1466,6 +1677,7 @@ class WorkoutExecutionEngine(
             stepCoefficients.clear()
             stepCoefficients.putAll(state.stepCoefficients)
         }
+        restoreManualCarryOver(state)
         timingInitialized = true
 
         // Calculate cached timing from restored state
@@ -1509,6 +1721,9 @@ class WorkoutExecutionEngine(
                 hrAdjustmentDirection = getAdjustmentDirection()
             )
         }
+
+        noteEngineSpeedCommand(safeEffectiveSpeed(step))
+        noteEngineInclineCommand(getEffectiveIncline(step))
 
         Log.d(TAG, "Restored engine state: step=$currentStepIndex/${executionSteps.size}, " +
             "speedCoeff=$speedAdjustmentCoefficient, inclineOffset=$inclineAdjustmentOffset")

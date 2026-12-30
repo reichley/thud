@@ -2,6 +2,7 @@ package io.github.avikulin.thud.service
 
 import android.util.Log
 import io.github.avikulin.thud.data.model.WorkoutDataPoint
+import io.github.avikulin.thud.util.CourseGps
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
@@ -46,6 +47,13 @@ class WorkoutRecorder {
     // Per-sensor RR intervals for FIT HRV export: MAC → list of (timestampMs, rrSeconds)
     private val rrIntervalsBySensor: ConcurrentHashMap<String, MutableList<Pair<Long, Float>>> =
         ConcurrentHashMap()
+
+    /**
+     * Live Course Mode fix for the current run. Set by HUDService after
+     * CourseModeManager is created. Null when no course is loaded.
+     */
+    @Volatile
+    var courseFixProvider: (() -> CourseGps.Fix?)? = null
 
     // Recording state
     @Volatile private var _isRecording = false
@@ -205,6 +213,8 @@ class WorkoutRecorder {
             }
         }
 
+        val courseFix = courseFixProvider?.invoke()
+
         // Create data point
         val dataPoint = WorkoutDataPoint(
             timestampMs = now,
@@ -231,7 +241,11 @@ class WorkoutRecorder {
             tymeBreathRateBrpm = tymeBreathRateBrpm,
             tymeTidalVolume = tymeTidalVolume,
             tymeMinuteVolume = tymeMinuteVolume,
-            tymeDeviceName = tymeDeviceName
+            tymeDeviceName = tymeDeviceName,
+            courseLatitude = courseFix?.latitude,
+            courseLongitude = courseFix?.longitude,
+            courseElevationM = courseFix?.elevationM,
+            courseDistanceM = courseFix?.distanceM
         )
         workoutData.add(dataPoint)
         _dataVersion++

@@ -116,6 +116,7 @@ Both modes display the calibration chart with R², N statistics, and the regress
 - Screenshots saved to `Downloads/tHUD/<ProfileName>/screenshots/`
 - Filename matches FIT file naming for easy correlation
 - The last screenshot of the run is auto-uploaded to Garmin Connect with the FIT file
+- Course Mode runs also save a map photo (`*_course.png`) with the topo route, progress, and key stats, show it on the HUD at the end of the run, and upload it as a Garmin activity photo
 
 ### FIT File Export
 - Automatic export when run ends
@@ -135,12 +136,14 @@ Both modes display the calibration chart with R², N statistics, and the regress
 - Power data is written as Stryd developer fields so Stryd PowerCenter recognizes it automatically
 - Raw and calibrated treadmill speeds recorded as developer fields for traceability
 - Option to use Stryd speed as the primary speed source in FIT files (enabled by default) — when active, Stryd speed replaces calibrated treadmill speed and distance/elevation are recalculated from it
+- Course Mode runs write GPX latitude, longitude, and course elevation into the FIT records so Garmin Connect and Strava can draw the route. Sport stays Running / Treadmill and distance stays the treadmill (or Stryd) stream. FIT files cannot embed the map PNG; that image is a separate activity photo
 
 ### Garmin Connect Auto-Upload
 - Automatic upload to Garmin Connect after FIT export (opt-in)
 - Sign in via embedded Garmin SSO WebView (supports MFA)
 - OAuth tokens stored securely in encrypted storage on-device (per-profile)
 - Screenshot auto-attachment as activity photo
+- Course map photo attachment when the run used a loaded GPX course
 - Automatic token refresh (~1 hour OAuth2 lifecycle, ~1 year OAuth1)
 - Re-authentication prompt on token expiry
 

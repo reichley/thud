@@ -562,10 +562,18 @@ class InlineStepAdapter(
          * inside the treadmill's pace range for the active unit system.
          */
         private fun bindPaceSpinner(spinner: TouchSpinner?, kph: Double) {
-            val speed = if (kph > 0.0) kph else 6.0
-            val seconds = PaceConverter.speedToPaceSeconds(speed).toDouble()
             spinner?.let {
                 it.suffix = Units.paceSuffix()
+                if (kph <= 0.0) {
+                    // REST steps store 0. Show --:-- instead of a fake 6 km/h pace.
+                    it.minValue = 0.0
+                    it.maxValue = 100000.0
+                    it.value = 0.0
+                    it.minValue = treadmillMinPaceSeconds.toDouble()
+                    it.maxValue = treadmillMaxPaceSeconds.toDouble()
+                    return
+                }
+                val seconds = PaceConverter.speedToPaceSeconds(kph).toDouble()
                 it.minValue = 1.0
                 it.maxValue = 100000.0
                 it.value = seconds

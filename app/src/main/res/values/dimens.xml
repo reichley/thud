@@ -93,7 +93,8 @@
 
     <!-- ==================== Workout Panel ==================== -->
 
-    <item name="workout_panel_width_fraction" format="float" type="dimen">0.15</item>
+    <!-- Wider than the old 0.15 so Prev / Stop / Reset / Next stay hittable. -->
+    <item name="workout_panel_width_fraction" format="float" type="dimen">0.20</item>
     <!-- Max panel height when the chart is hidden. Live height follows step count. -->
     <item name="workout_panel_height_fraction" format="float" type="dimen">0.50</item>
     <item name="workout_panel_top_offset_fraction" format="float" type="dimen">0.10</item>
@@ -104,6 +105,8 @@
     <dimen name="step_indicator_size">20dp</dimen>
     <dimen name="control_button_size">44dp</dimen>
     <dimen name="control_button_margin">8dp</dimen>
+    <!-- Extra space on both sides of Stop so Prev/Next are harder to miss onto it. -->
+    <dimen name="control_button_stop_gap">16dp</dimen>
     <dimen name="progress_bar_height">8dp</dimen>
     <dimen name="progress_bar_corner_radius">4dp</dimen>
     <dimen name="workout_panel_corner_radius">16dp</dimen>
@@ -249,6 +252,17 @@
     <dimen name="course_control_button_height">40dp</dimen>
     <dimen name="course_control_button_margin">3dp</dimen>
     <dimen name="course_picker_row_padding">12dp</dimen>
+    <dimen name="course_summary_width">1280px</dimen>
+    <dimen name="course_summary_height">800px</dimen>
+    <dimen name="course_summary_stats_height">96px</dimen>
+    <dimen name="course_summary_stats_padding">16px</dimen>
+    <dimen name="course_summary_title_text_size">28px</dimen>
+    <dimen name="course_summary_stats_text_size">20px</dimen>
+    <item name="course_summary_dialog_width_fraction" format="float" type="dimen">0.62</item>
+    <item name="course_summary_dialog_height_fraction" format="float" type="dimen">0.48</item>
+    <dimen name="course_picker_row_min_height">56dp</dimen>
+    <dimen name="course_picker_delete_min_width">96dp</dimen>
+    <dimen name="course_picker_delete_min_height">48dp</dimen>
 
     <!-- ==================== Remote Control Config ==================== -->
 
@@ -287,6 +301,8 @@
     <dimen name="hud_volume_tile_width">72dp</dimen>
     <dimen name="hud_volume_text_size">16sp</dimen>
     <dimen name="hud_volume_divider_height">2dp</dimen>
+    <dimen name="hud_fan_state_text_size">13sp</dimen>
+    <dimen name="hud_fan_state_padding_vertical">2dp</dimen>
     <dimen name="user_popup_item_padding">12dp</dimen>
     <dimen name="user_popup_item_spacing">4dp</dimen>
     <dimen name="user_popup_icon_size">18dp</dimen>

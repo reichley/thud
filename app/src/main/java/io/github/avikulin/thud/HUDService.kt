@@ -36,6 +36,7 @@ import io.github.avikulin.thud.domain.engine.WorkoutExecutionState
 import io.github.avikulin.thud.domain.engine.WorkoutEvent
 import io.github.avikulin.thud.service.BluetoothSensorDialogManager
 import io.github.avikulin.thud.service.ChartManager
+import io.github.avikulin.thud.service.CourseMapSummaryDialogManager
 import io.github.avikulin.thud.service.CourseModeManager
 import io.github.avikulin.thud.service.CoursePickerDialogManager
 import io.github.avikulin.thud.service.HUDDisplayManager
@@ -56,6 +57,7 @@ import io.github.avikulin.thud.service.SettingsManager
 import io.github.avikulin.thud.service.TelemetryManager
 import io.github.avikulin.thud.service.WorkoutEngineManager
 import io.github.avikulin.thud.service.WorkoutPanelManager
+import io.github.avikulin.thud.ui.panel.WorkoutPanelStop
 import io.github.avikulin.thud.service.WorkoutRecorder
 import io.github.avikulin.thud.service.StrydManager
 import io.github.avikulin.thud.service.TymewearManager
@@ -74,6 +76,10 @@ import io.github.avikulin.thud.ui.editor.WorkoutEditorActivityNew
 import io.github.avikulin.thud.service.garmin.GarminConnectUploader
 import io.github.avikulin.thud.service.garmin.GarminCourseClient
 import io.github.avikulin.thud.ui.CourseImportActivity
+import io.github.avikulin.thud.util.CourseGeometry
+import io.github.avikulin.thud.util.CourseGps
+import io.github.avikulin.thud.util.CourseMapPhoto
+import io.github.avikulin.thud.util.CourseMapSummaryRenderer
 import io.github.avikulin.thud.util.FileExportHelper
 import io.github.avikulin.thud.util.FitFileExporter
 import java.io.File
@@ -211,11 +217,15 @@ class HUDService : Service(),
         val pauseEvents: List<io.github.avikulin.thud.service.PauseEvent>,
         val executionSteps: List<ExecutionStep>?,  // null for free runs (flattened for runtime)
         val originalSteps: List<io.github.avikulin.thud.data.entity.WorkoutStep>?,  // null for free runs (hierarchical for FIT)
+        val garminWorkoutId: Long? = null,  // Garmin Connect workoutId for training_file pairing
         val userSettings: UserExportSettings,
         val hrSensors: List<Pair<String, String>> = emptyList(),  // index-ordered (MAC, name) for FIT field labels
         val rrIntervalsBySensor: Map<String, List<Pair<Long, Float>>> = emptyMap(),
         val activeDfaSensorMac: String = "",
-        val tymewearId: String = ""
+        val tymewearId: String = "",
+        val courseTrack: CourseGeometry.CourseTrack? = null,
+        val courseName: String? = null,
+        val courseTopoEnabled: Boolean = true
     )
 
     // Coroutine scope for background work
@@ -234,7 +244,9 @@ class HUDService : Service(),
     private lateinit var chartManager: ChartManager
     private lateinit var courseModeManager: CourseModeManager
     private lateinit var coursePickerDialogManager: CoursePickerDialogManager
+    private lateinit var courseMapSummaryDialogManager: CourseMapSummaryDialogManager
     private lateinit var workoutPanelManager: WorkoutPanelManager
+    private val workoutPanelStopTapGate = WorkoutPanelStop.TapGate()
     private lateinit var popupManager: PopupManager
     private lateinit var hrSensorManager: HrSensorManager
     private lateinit var workoutEngineManager: WorkoutEngineManager
@@ -446,6 +458,22 @@ class HUDService : Service(),
             getDistanceMeters = { workoutRecorder.calculatedDistanceKm * 1000.0 }
         )
         chartManager.attachCourseMode(courseModeManager)
+        workoutRecorder.courseFixProvider = {
+            val snap = courseModeManager.snapshot()
+            val sample = snap.sample
+            val track = snap.track
+            if (sample == null || track == null || track.isEmpty) {
+                null
+            } else {
+                CourseGps.Fix(
+                    latitude = sample.latitude,
+                    longitude = sample.longitude,
+                    elevationM = sample.elevationM,
+                    distanceM = sample.distanceM
+                )
+            }
+        }
+        courseMapSummaryDialogManager = CourseMapSummaryDialogManager(this, windowManager, state)
         coursePickerDialogManager = CoursePickerDialogManager(
             this, windowManager, state, serviceScope, courseModeManager,
             GarminCourseClient(garminUploader)
@@ -480,6 +508,17 @@ class HUDService : Service(),
         workoutPanelManager = WorkoutPanelManager(this, windowManager, state)
         workoutPanelManager.listener = this
         workoutPanelManager.getWorkoutState = { workoutEngineManager.getState() }
+        workoutPanelManager.getAdjustmentDisplay = {
+            val currentPace = when (val engineState = workoutEngineManager.getState()) {
+                is WorkoutExecutionState.Running -> engineState.currentPaceKph
+                else -> 0.0
+            }
+            Triple(
+                workoutEngineManager.getSpeedAdjustmentCoefficient(),
+                workoutEngineManager.getInclineAdjustmentOffset(),
+                currentPace
+            )
+        }
         chartManager.onVisibilityChanged = { workoutPanelManager.refreshLayout() }
 
         popupManager = PopupManager(
@@ -912,10 +951,11 @@ class HUDService : Service(),
         val pauseEvents = workoutRecorder.getPauseEvents()
         val executionSteps = workoutEngineManager.getExecutionSteps().takeIf { it.isNotEmpty() }
         val originalSteps = workoutEngineManager.getOriginalSteps().takeIf { it.isNotEmpty() }
+        val garminWorkoutId = workoutEngineManager.getCurrentWorkout()?.garminWorkoutId
 
         Log.d(TAG, "createRunSnapshot: workoutName=$workoutName, dataSize=${data.size}, " +
             "pauseEvents=${pauseEvents.size}, executionSteps=${executionSteps?.size ?: "null"}, " +
-            "originalSteps=${originalSteps?.size ?: "null"}")
+            "originalSteps=${originalSteps?.size ?: "null"}, garminWorkoutId=$garminWorkoutId")
 
         return RunSnapshot(
             workoutName = workoutName,
@@ -924,10 +964,14 @@ class HUDService : Service(),
             pauseEvents = pauseEvents.toList(),
             executionSteps = executionSteps?.toList(),
             originalSteps = originalSteps?.toList(),
+            garminWorkoutId = garminWorkoutId,
             hrSensors = workoutRecorder.getHrSensors(),
             rrIntervalsBySensor = workoutRecorder.getRrIntervalsBySensor(),
             activeDfaSensorMac = state.activeDfaSensorMac,
             tymewearId = state.tymeDeviceName,
+            courseTrack = courseModeManager.track,
+            courseName = courseModeManager.loadedCourse?.name ?: courseModeManager.track?.name,
+            courseTopoEnabled = courseModeManager.topoEnabled,
             userSettings = UserExportSettings(
                 hrRest = state.userHrRest,
                 lthrBpm = state.userLthrBpm,
@@ -962,6 +1006,9 @@ class HUDService : Service(),
             Log.d(TAG, "Skipping export - run too short (${snapshot.workoutData.size} seconds)")
             mainHandler.post {
                 Toast.makeText(this, getString(R.string.fit_export_too_short), Toast.LENGTH_SHORT).show()
+            }
+            serviceScope.launch(Dispatchers.IO) {
+                publishCourseMapSummary(snapshot)
             }
             return
         }
@@ -1011,6 +1058,8 @@ class HUDService : Service(),
                 tasks.mapIndexed { i, t -> if (i == 0) t.copy(isGarminPrimary = true) else t }
             else tasks
 
+            val courseMapFile = publishCourseMapSummary(snapshot)
+
             var garminResult: FitFileExporter.FitExportResult? = null
             var exportedCount = 0
 
@@ -1040,7 +1089,8 @@ class HUDService : Service(),
                     calibrationInclineMinPercent = state.calibrationInclineMinPercent,
                     calibrationInclineMaxPercent = state.calibrationInclineMaxPercent,
                     tymewearId = snapshot.tymewearId,
-                    activeDfaSensorMac = snapshot.activeDfaSensorMac
+                    activeDfaSensorMac = snapshot.activeDfaSensorMac,
+                    garminWorkoutId = snapshot.garminWorkoutId
                 )
                 if (fitResult != null) {
                     exportedCount++
@@ -1065,7 +1115,13 @@ class HUDService : Service(),
                 // Auto-upload primary file to Garmin Connect if enabled
                 if (state.garminAutoUploadEnabled) {
                     val screenshotFile = findLastScreenshot(snapshot.workoutName, snapshot.startTimeMs)
-                    uploadToGarminConnect(toastResult, snapshot.workoutName, snapshot.startTimeMs, screenshotFile = screenshotFile)
+                    uploadToGarminConnect(
+                        toastResult,
+                        snapshot.workoutName,
+                        snapshot.startTimeMs,
+                        screenshotFile = screenshotFile,
+                        courseMapFile = courseMapFile
+                    )
                 }
             } else {
                 withContext(Dispatchers.Main) {
@@ -1090,12 +1146,13 @@ class HUDService : Service(),
         workoutName: String,
         startTimeMs: Long,
         isRetryAfterLogin: Boolean = false,
-        screenshotFile: File? = null
+        screenshotFile: File? = null,
+        courseMapFile: File? = null
     ) {
         if (!garminUploader.isAuthenticated()) {
             if (isRetryAfterLogin) return
             withContext(Dispatchers.Main) {
-                launchGarminLoginForUpload(fitResult, workoutName, startTimeMs, screenshotFile)
+                launchGarminLoginForUpload(fitResult, workoutName, startTimeMs, screenshotFile, courseMapFile)
             }
             return
         }
@@ -1112,8 +1169,14 @@ class HUDService : Service(),
                 ).show()
             }
 
-            // Try to attach screenshot (only if we got an activity ID)
+            // Attach course map and screenshot photos when Garmin returns an activity ID.
             if (uploadResult.activityId > 0) {
+                val courseMap = courseMapFile ?: findCourseMapPhoto(workoutName, startTimeMs)
+                if (courseMap != null) {
+                    Log.d(TAG, "Uploading course map: ${courseMap.name} (${courseMap.length()} bytes)")
+                    val mapResult = garminUploader.uploadScreenshot(uploadResult.activityId, courseMap)
+                    Log.d(TAG, "Course map upload: $mapResult")
+                }
                 val screenshot = screenshotFile ?: findLastScreenshot(workoutName, startTimeMs)
                 if (screenshot != null) {
                     Log.d(TAG, "Uploading screenshot: ${screenshot.name} (${screenshot.length()} bytes)")
@@ -1123,12 +1186,12 @@ class HUDService : Service(),
                     Log.d(TAG, "No screenshot found for workoutName=$workoutName, startTimeMs=$startTimeMs")
                 }
             } else {
-                Log.d(TAG, "Upload accepted (uploadId=${uploadResult.uploadId}) but no activity ID — skipping screenshot")
+                Log.d(TAG, "Upload accepted (uploadId=${uploadResult.uploadId}) but no activity ID — skipping photos")
             }
         } else if (!isRetryAfterLogin && garminUploader.isReauthRequired()) {
             Log.d(TAG, "Garmin upload auth rejected (401/403), launching re-auth")
             withContext(Dispatchers.Main) {
-                launchGarminLoginForUpload(fitResult, workoutName, startTimeMs, screenshotFile)
+                launchGarminLoginForUpload(fitResult, workoutName, startTimeMs, screenshotFile, courseMapFile)
             }
         } else {
             // Network or unknown failure — save for retry when network is restored
@@ -1151,7 +1214,8 @@ class HUDService : Service(),
         fitResult: FitFileExporter.FitExportResult,
         workoutName: String,
         startTimeMs: Long,
-        screenshotFile: File? = null
+        screenshotFile: File? = null,
+        courseMapFile: File? = null
     ) {
         showGarminLoginOverlay { ticket ->
             if (ticket != null) {
@@ -1165,7 +1229,14 @@ class HUDService : Service(),
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
-                        uploadToGarminConnect(fitResult, workoutName, startTimeMs, isRetryAfterLogin = true, screenshotFile = screenshotFile)
+                        uploadToGarminConnect(
+                            fitResult,
+                            workoutName,
+                            startTimeMs,
+                            isRetryAfterLogin = true,
+                            screenshotFile = screenshotFile,
+                            courseMapFile = courseMapFile
+                        )
                     } else {
                         withContext(Dispatchers.Main) {
                             Toast.makeText(
@@ -1307,9 +1378,61 @@ class HUDService : Service(),
             Log.d(TAG, "findLastScreenshot: prefix='$prefix', dir=${screenshotsDir.absolutePath}, " +
                 "totalFiles=${allFiles?.size ?: "null"}, matching=${matching?.size ?: "null"}")
 
-            matching?.maxByOrNull { it.lastModified() }
+            matching
+                ?.filter { !CourseMapPhoto.isCoursePhoto(it.name) }
+                ?.maxByOrNull { it.lastModified() }
         } catch (e: Exception) {
             Log.e(TAG, "Error finding screenshot: ${e.message}")
+            null
+        }
+    }
+
+    private fun findCourseMapPhoto(workoutName: String, startTimeMs: Long): File? {
+        return try {
+            val file = File(
+                FileExportHelper.getAbsoluteDir(FileExportHelper.Subfolder.SCREENSHOTS),
+                CourseMapPhoto.filename(workoutName, startTimeMs)
+            )
+            file.takeIf { it.isFile && it.length() > 0L }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error finding course map photo: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Render, save, and show the course map photo for a finished Course Mode run.
+     * Returns the saved PNG, or null when the run has no course track.
+     */
+    private suspend fun publishCourseMapSummary(snapshot: RunSnapshot): File? {
+        val track = snapshot.courseTrack?.takeUnless { it.isEmpty }
+            ?: CourseGps.trackFromFixes(snapshot.workoutData, snapshot.courseName)
+            ?: return null
+        return try {
+            val stats = CourseMapPhoto.stats(
+                workoutName = snapshot.workoutName,
+                courseName = snapshot.courseName,
+                workoutData = snapshot.workoutData,
+                track = track
+            )
+            val renderer = CourseMapSummaryRenderer(this)
+            val bitmap = renderer.render(track, stats, snapshot.courseTopoEnabled)
+            val dir = FileExportHelper.getAbsoluteDir(FileExportHelper.Subfolder.SCREENSHOTS)
+            val file = File(dir, CourseMapPhoto.filename(snapshot.workoutName, snapshot.startTimeMs))
+            val saved = renderer.savePng(bitmap, file)
+            withContext(Dispatchers.Main) {
+                courseMapSummaryDialogManager.show(bitmap, getString(R.string.course_summary_title))
+                if (saved) {
+                    Toast.makeText(
+                        this@HUDService,
+                        getString(R.string.course_summary_saved, file.name),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            if (saved) file else null
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to publish course map summary: ${e.message}", e)
             null
         }
     }
@@ -1394,6 +1517,7 @@ class HUDService : Service(),
         }
 
         // Set initial toggle button states
+        hudDisplayManager.applyOptionalHudButtonVisibility()
         hudDisplayManager.updateChartButtonState(chartVisible)
         hudDisplayManager.updateCameraButtonState(screenshotManager.isEnabled)
         updateRemoteButtonForCurrentState()
@@ -1405,6 +1529,7 @@ class HUDService : Service(),
         popupManager.closeAllPopups()
         settingsManager.removeDialog()
         coursePickerDialogManager.dismiss()
+        courseMapSummaryDialogManager.dismiss()
         hrSensorManager.removeDialog()
         strydManager.removeDialog()
         strydManager.removeMetricSelector()
@@ -1541,6 +1666,7 @@ class HUDService : Service(),
         if (chartManager.isVisible) chartManager.hideChart()
         if (workoutPanelManager.isVisible) workoutPanelManager.hidePanel()
         coursePickerDialogManager.dismiss()
+        courseMapSummaryDialogManager.dismiss()
     }
 
     private fun restorePanelState() {
@@ -2806,6 +2932,10 @@ class HUDService : Service(),
         hudDisplayManager.updateIncline(percent)
     }
 
+    override fun onFanStateChanged(level: Int) {
+        hudDisplayManager.updateFanState(level)
+    }
+
     override fun onElapsedTimeUpdate(seconds: Int) {
         // Skip workout reset check in these scenarios to preserve data:
         // 1. isReconnecting is true (known GlassOS reconnection)
@@ -2879,6 +3009,7 @@ class HUDService : Service(),
     // ==================== SettingsManager.Listener ====================
 
     override fun onSettingsSaved() {
+        hudDisplayManager.applyOptionalHudButtonVisibility()
         hudDisplayManager.refreshHudDisplay()
         hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected)
         hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected)
@@ -2952,6 +3083,10 @@ class HUDService : Service(),
     }
 
     override fun isGarminAuthenticated(): Boolean = garminUploader.isAuthenticated()
+
+    override fun onHudOptionalButtonsPreview(showScreenshot: Boolean, showController: Boolean) {
+        hudDisplayManager.applyOptionalHudButtonVisibility(showScreenshot, showController)
+    }
 
     override fun onProfileDeleteRequested(profileId: String) {
         handleProfileSwitch(profileId)
@@ -3150,6 +3285,14 @@ class HUDService : Service(),
         hideHud()
     }
 
+    override fun onFanUpClicked() {
+        telemetryManager.adjustTreadmillFan(up = true)
+    }
+
+    override fun onFanDownClicked() {
+        telemetryManager.adjustTreadmillFan(up = false)
+    }
+
     // ==================== WorkoutPanelManager.Listener ====================
 
     override fun onNextStepClicked() {
@@ -3168,6 +3311,63 @@ class HUDService : Service(),
         } else {
             // When running, reset to step's base targets (undo manual adjustments)
             workoutEngineManager.applyCurrentStepTargets()
+        }
+    }
+
+    /**
+     * Panel Stop follows the console double-stop path via GlassOS state changes:
+     * running → pause (belt stops, workout can be resumed);
+     * paused → stop (run ends, snapshot, FIT export).
+     * Does not start the belt or send speed/incline commands.
+     */
+    override fun onStopClicked() {
+        val engineState = workoutEngineManager.getState()
+        val workoutRunning = engineState is WorkoutExecutionState.Running
+        val workoutPaused = engineState is WorkoutExecutionState.Paused
+        if (!WorkoutPanelStop.isEnabled(workoutRunning, workoutPaused)) {
+            Log.d(TAG, "Panel Stop ignored - workout is not running or paused")
+            return
+        }
+        if (!workoutPanelStopTapGate.tryBegin()) {
+            Log.d(TAG, "Panel Stop ignored - command already in flight")
+            return
+        }
+
+        val belt = when (state.treadmillWorkoutState) {
+            WorkoutState.WORKOUT_STATE_RUNNING -> WorkoutPanelStop.Belt.RUNNING
+            WorkoutState.WORKOUT_STATE_PAUSED -> WorkoutPanelStop.Belt.PAUSED
+            else -> WorkoutPanelStop.Belt.IDLE_OR_OTHER
+        }
+        val command = WorkoutPanelStop.commandFor(belt, workoutRunning, workoutPaused)
+        if (command == WorkoutPanelStop.Command.NONE) {
+            workoutPanelStopTapGate.end()
+            Log.w(TAG, "Panel Stop found no belt command (belt=$belt, engine=$engineState)")
+            Toast.makeText(this, R.string.toast_workout_stop_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                val result = WorkoutPanelStop.execute(
+                    command = command,
+                    pauseBelt = { telemetryManager.pauseTreadmill() },
+                    endWorkout = { telemetryManager.stopTreadmill() }
+                )
+                if (result == WorkoutPanelStop.Result.FAILED) {
+                    Log.e(TAG, "Panel Stop command failed: $command")
+                    mainHandler.post {
+                        Toast.makeText(
+                            this@HUDService,
+                            R.string.toast_workout_stop_failed,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    Log.d(TAG, "Panel Stop command succeeded: $command")
+                }
+            } finally {
+                workoutPanelStopTapGate.end()
+            }
         }
     }
 
@@ -3264,6 +3464,7 @@ class HUDService : Service(),
                 val updatedSteps = workoutEngineManager.getExecutionSteps()
                 val segments = workoutEngineManager.convertToPlannedSegments(updatedSteps)
                 chartManager.setPlannedSegments(segments)
+                workoutPanelManager.setSteps(updatedSteps, workoutEngineManager.getPhaseCounts())
                 // Persist the state
                 persistCurrentRunState()
             }
@@ -3990,6 +4191,7 @@ class HUDService : Service(),
         screenshotManager.cleanup()
         workoutPanelManager.cleanup()
         coursePickerDialogManager.dismiss()
+        courseMapSummaryDialogManager.dismiss()
         CourseImportActivity.onGpxPicked = null
         chartManager.cleanup()
         popupManager.cleanup()

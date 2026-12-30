@@ -7,6 +7,7 @@ import io.github.avikulin.thud.domain.model.AutoAdjustMode
 import io.github.avikulin.thud.domain.model.DurationType
 import io.github.avikulin.thud.domain.model.EarlyEndCondition
 import io.github.avikulin.thud.domain.model.StepType
+import io.github.avikulin.thud.util.HrRecoveryPace
 import io.github.avikulin.thud.util.WorkoutDefaults
 import org.json.JSONArray
 import org.json.JSONObject
@@ -99,7 +100,12 @@ object GarminWorkoutConverter {
             }
         }
 
-        val steps = builder.build()
+        val built = builder.build()
+        val steps = HrRecoveryPace.capAssignedEasyPaces(
+            built,
+            builder.assignedEasyIndexes(),
+            profile.thresholdPaceKph
+        )
         if (steps.none { it.type != StepType.REPEAT }) return null
 
         val workout = Workout(
@@ -128,7 +134,8 @@ object GarminWorkoutConverter {
             if (isRepeat) {
                 convertRepeat(step, profile, builder, nested)
             } else {
-                builder.addExecutable(convertExecutable(step, profile))
+                val converted = convertExecutable(step, profile)
+                builder.addExecutable(converted.step, converted.assignedEasyPace)
             }
         }
     }
@@ -145,41 +152,53 @@ object GarminWorkoutConverter {
 
         val childBuilder = StepBuilder()
         convertStepList(childArray, profile, childBuilder, nested = true)
-        var children = unrollRepeats(childBuilder.build()).filter { it.type != StepType.REPEAT }
+        val builtChildren = childBuilder.build()
+        val flagsById = builtChildren.mapIndexed { index, child ->
+            child.id to childBuilder.assignedEasyAt(index)
+        }.toMap()
+        var children = unrollRepeats(builtChildren).filter { it.type != StepType.REPEAT }
         if (children.isEmpty()) return
+        val childFlags = children.map { flagsById[it.id] == true }
 
         if (nested) {
-            emitUnrolled(children, iterations, skipLastRest, builder)
+            emitUnrolled(children, childFlags, iterations, skipLastRest, builder)
             return
         }
 
         val lastIsRest = isRestOrRecover(children.last())
         if (skipLastRest && lastIsRest) {
             if (iterations <= 1) {
-                children.dropLast(1).forEach { builder.addExecutable(it) }
+                children.dropLast(1).forEachIndexed { index, child ->
+                    builder.addExecutable(child, childFlags[index])
+                }
             } else {
-                builder.addRepeat(iterations - 1, children)
-                children.dropLast(1).forEach { builder.addExecutable(it) }
+                builder.addRepeat(iterations - 1, children, childFlags)
+                children.dropLast(1).forEachIndexed { index, child ->
+                    builder.addExecutable(child, childFlags[index])
+                }
             }
         } else {
-            builder.addRepeat(iterations, children)
+            builder.addRepeat(iterations, children, childFlags)
         }
     }
 
     private fun emitUnrolled(
         children: List<WorkoutStep>,
+        childFlags: List<Boolean>,
         iterations: Int,
         skipLastRest: Boolean,
         builder: StepBuilder
     ) {
         val lastIsRest = children.isNotEmpty() && isRestOrRecover(children.last())
         for (i in 1..iterations) {
-            val slice = if (skipLastRest && lastIsRest && i == iterations) {
-                children.dropLast(1)
+            val sliceCount = if (skipLastRest && lastIsRest && i == iterations) {
+                children.size - 1
             } else {
-                children
+                children.size
             }
-            slice.forEach { builder.addExecutable(it) }
+            for (index in 0 until sliceCount) {
+                builder.addExecutable(children[index], childFlags[index])
+            }
         }
     }
 
@@ -215,7 +234,7 @@ object GarminWorkoutConverter {
         return result
     }
 
-    private fun convertExecutable(step: JSONObject, profile: Profile): WorkoutStep {
+    private fun convertExecutable(step: JSONObject, profile: Profile): ConvertedExecutable {
         val type = mapStepType(step.optJSONObject("stepType")?.optString("stepTypeKey", ""))
         val endKey = step.optJSONObject("endCondition")?.optString("conditionTypeKey", "") ?: ""
         val endValue = optDoubleOrNull(step, "endConditionValue")
@@ -241,29 +260,37 @@ object GarminWorkoutConverter {
             else -> openDuration(type)
         }
 
-        val pace = resolvePaceKph(step, type, profile)
         val targets = resolveAutoAdjust(step, profile)
+        val pace = resolvePaceKph(step, type, profile, targets)
 
-        return WorkoutStep(
-            workoutId = 0,
-            orderIndex = 0,
-            type = type,
-            durationType = duration.durationType,
-            durationSeconds = duration.durationSeconds,
-            durationMeters = duration.durationMeters,
-            earlyEndCondition = duration.earlyEndCondition,
-            paceTargetKph = pace,
-            inclineTargetPercent = 0.0,
-            autoAdjustMode = targets.mode,
-            adjustmentType = targets.adjustmentType,
-            hrTargetMinPercent = targets.hrMin,
-            hrTargetMaxPercent = targets.hrMax,
-            powerTargetMinPercent = targets.powerMin,
-            powerTargetMaxPercent = targets.powerMax
+        return ConvertedExecutable(
+            step = WorkoutStep(
+                workoutId = 0,
+                orderIndex = 0,
+                type = type,
+                durationType = duration.durationType,
+                durationSeconds = duration.durationSeconds,
+                durationMeters = duration.durationMeters,
+                earlyEndCondition = duration.earlyEndCondition,
+                paceTargetKph = pace.kph,
+                inclineTargetPercent = 0.0,
+                autoAdjustMode = targets.mode,
+                adjustmentType = targets.adjustmentType,
+                hrTargetMinPercent = targets.hrMin,
+                hrTargetMaxPercent = targets.hrMax,
+                powerTargetMinPercent = targets.powerMin,
+                powerTargetMaxPercent = targets.powerMax
+            ),
+            assignedEasyPace = pace.assignedEasyPace
         )
     }
 
-    private fun resolvePaceKph(step: JSONObject, type: StepType, profile: Profile): Double {
+    private fun resolvePaceKph(
+        step: JSONObject,
+        type: StepType,
+        profile: Profile,
+        targets: AutoAdjustTargets
+    ): ResolvedPace {
         val primary = targetKey(step.optJSONObject("targetType"))
         val secondary = targetKey(step.optJSONObject("secondaryTargetType"))
         val paceFromPrimary = paceFromTarget(
@@ -276,10 +303,31 @@ object GarminWorkoutConverter {
             optDoubleOrNull(step, "secondaryTargetValueOne"),
             optDoubleOrNull(step, "secondaryTargetValueTwo")
         )
-        val raw = paceFromPrimary ?: paceFromSecondary
-            ?: WorkoutDefaults.defaultPaceKph(type, profile.thresholdPaceKph)
-        if (raw <= 0.0) return 0.0
-        return raw.coerceIn(profile.minSpeedKph, profile.maxSpeedKph)
+        val explicit = paceFromPrimary ?: paceFromSecondary
+        if (explicit != null) {
+            if (explicit <= 0.0) return ResolvedPace(0.0, assignedEasyPace = false)
+            return ResolvedPace(
+                explicit.coerceIn(profile.minSpeedKph, profile.maxSpeedKph),
+                assignedEasyPace = false
+            )
+        }
+
+        // HR-only rest/recovery: same easy pace as an HR warm-up or cooldown.
+        // A rest with no HR target and no pace stays 0.0 (standing / walking).
+        val hrOnlyRecovery = (type == StepType.REST || type == StepType.RECOVER) &&
+            targets.mode == AutoAdjustMode.HR &&
+            targets.hrMin != null &&
+            targets.hrMax != null
+        val raw = if (hrOnlyRecovery) {
+            HrRecoveryPace.easyPaceKph(profile.thresholdPaceKph)
+        } else {
+            WorkoutDefaults.defaultPaceKph(type, profile.thresholdPaceKph)
+        }
+        if (raw <= 0.0) return ResolvedPace(0.0, assignedEasyPace = false)
+        return ResolvedPace(
+            raw.coerceIn(profile.minSpeedKph, profile.maxSpeedKph),
+            assignedEasyPace = hrOnlyRecovery
+        )
     }
 
     private fun paceFromTarget(key: String?, one: Double?, two: Double?): Double? {
@@ -469,6 +517,16 @@ object GarminWorkoutConverter {
         val earlyEndCondition: EarlyEndCondition
     )
 
+    private data class ConvertedExecutable(
+        val step: WorkoutStep,
+        val assignedEasyPace: Boolean
+    )
+
+    private data class ResolvedPace(
+        val kph: Double,
+        val assignedEasyPace: Boolean
+    )
+
     private data class AutoAdjustTargets(
         val mode: AutoAdjustMode = AutoAdjustMode.NONE,
         val adjustmentType: AdjustmentType? = null,
@@ -483,13 +541,15 @@ object GarminWorkoutConverter {
      */
     private class StepBuilder {
         private val steps = mutableListOf<WorkoutStep>()
+        private val assignedEasy = mutableListOf<Boolean>()
         private var nextTempId = -1L
 
-        fun addExecutable(step: WorkoutStep) {
+        fun addExecutable(step: WorkoutStep, assignedEasyPace: Boolean = false) {
             steps.add(step.copy(id = nextTempId--, parentRepeatStepId = null))
+            assignedEasy.add(assignedEasyPace)
         }
 
-        fun addRepeat(count: Int, children: List<WorkoutStep>) {
+        fun addRepeat(count: Int, children: List<WorkoutStep>, childFlags: List<Boolean>) {
             val repeatId = nextTempId--
             steps.add(
                 WorkoutStep(
@@ -503,7 +563,8 @@ object GarminWorkoutConverter {
                     repeatCount = count
                 )
             )
-            children.forEach { child ->
+            assignedEasy.add(false)
+            children.forEachIndexed { index, child ->
                 steps.add(
                     child.copy(
                         id = nextTempId--,
@@ -511,7 +572,16 @@ object GarminWorkoutConverter {
                         repeatCount = null
                     )
                 )
+                assignedEasy.add(childFlags.getOrElse(index) { false })
             }
+        }
+
+        fun assignedEasyAt(index: Int): Boolean = assignedEasy.getOrElse(index) { false }
+
+        fun assignedEasyIndexes(): Set<Int> {
+            return assignedEasy.mapIndexedNotNull { index, assigned ->
+                if (assigned) index else null
+            }.toSet()
         }
 
         fun build(): List<WorkoutStep> {
