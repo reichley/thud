@@ -204,6 +204,11 @@
     <string name="workout_panel_hr_target_detail">HR Target: %1$d-%2$d bpm</string>
     <string name="workout_panel_incline_detail">%1$.1f%%</string>
     <string name="workout_panel_pace_incline">Pace: %1$s  |  Incline: %2$s</string>
+    <string name="workout_panel_plan_detail">Plan: %1$s  |  Incline: %2$s</string>
+    <string name="workout_panel_speed_above_plan">speed above plan</string>
+    <string name="workout_panel_speed_below_plan">speed below plan</string>
+    <string name="workout_panel_incline_above_plan">incline above plan</string>
+    <string name="workout_panel_incline_below_plan">incline below plan</string>
     <string name="workout_panel_open_step_indicator">OPEN - press Next to advance</string>
     <string name="workout_panel_more_steps">... %1$d more</string>
     <string name="workout_panel_default_workout_name">Workout</string>
