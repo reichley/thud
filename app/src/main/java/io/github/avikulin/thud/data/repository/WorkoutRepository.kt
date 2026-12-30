@@ -5,6 +5,7 @@ import io.github.avikulin.thud.data.entity.Workout
 import io.github.avikulin.thud.data.entity.WorkoutStep
 import io.github.avikulin.thud.domain.model.DurationType
 import io.github.avikulin.thud.domain.model.StepType
+import io.github.avikulin.thud.util.HrRecoveryPace
 import io.github.avikulin.thud.util.PaceConverter
 import kotlinx.coroutines.flow.Flow
 
@@ -37,6 +38,24 @@ class WorkoutRepository(
         val workout = workoutDao.getWorkoutById(id) ?: return null
         val steps = workoutDao.getStepsForWorkoutOnce(id)
         return workout to steps
+    }
+
+    /**
+     * Rewrite saved HR-only rest/recovery steps that still have a 0.0 pace.
+     * A pace the user already set is left unchanged. No schema change.
+     */
+    suspend fun repairZeroHrRecoveryPaces(
+        workoutId: Long,
+        thresholdPaceKph: Double
+    ): Pair<Workout, List<WorkoutStep>>? {
+        val loaded = getWorkoutWithSteps(workoutId) ?: return null
+        val (workout, steps) = loaded
+        val repaired = HrRecoveryPace.repairSavedSteps(steps, thresholdPaceKph)
+        if (repaired != steps) {
+            saveWorkout(workout, repaired)
+            return getWorkoutWithSteps(workoutId)
+        }
+        return loaded
     }
 
     /**
@@ -153,7 +172,9 @@ class WorkoutRepository(
             workout.copy(id = 0)
         }
         return if (existing != null) {
-            saveWorkout(toSave, steps)
+            val existingSteps = workoutDao.getStepsForWorkoutOnce(existing.id)
+            val merged = HrRecoveryPace.preserveUserRecoveryPaces(existingSteps, steps)
+            saveWorkout(toSave, merged)
             existing.id
         } else {
             val newId = workoutDao.insertWorkout(toSave.copy(id = 0))

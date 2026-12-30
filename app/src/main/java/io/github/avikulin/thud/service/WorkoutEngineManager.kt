@@ -134,7 +134,7 @@ class WorkoutEngineManager(
      * loads the system templates and passes them to the engine.
      */
     private suspend fun loadWorkoutStitched(engine: WorkoutExecutionEngine, workoutId: Long): Boolean {
-        val workoutWithSteps = repository.getWorkoutWithSteps(workoutId)
+        val workoutWithSteps = repository.repairZeroHrRecoveryPaces(workoutId, state.thresholdPaceKph)
         if (workoutWithSteps == null) {
             Log.e(TAG, "Workout not found: $workoutId")
             return false
