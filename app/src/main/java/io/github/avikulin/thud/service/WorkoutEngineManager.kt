@@ -7,7 +7,6 @@ import io.github.avikulin.thud.R
 import io.github.avikulin.thud.ui.components.WorkoutChart
 import io.github.avikulin.thud.data.db.TreadmillHudDatabase
 import io.github.avikulin.thud.data.repository.WorkoutRepository
-import io.github.avikulin.thud.domain.model.AdjustmentScope
 import io.github.avikulin.thud.domain.engine.ExecutionStep
 import io.github.avikulin.thud.domain.engine.MetricDataPoint
 import io.github.avikulin.thud.domain.engine.WorkoutExecutionEngine
@@ -703,9 +702,9 @@ class WorkoutEngineManager(
             else -> return
         }
 
-        val perStepCoeffs = if (engine.getAdjustmentScope() == AdjustmentScope.ONE_STEP) {
-            engine.getStepCoefficients()
-        } else null
+        // Always pass the per-step preview so future steps do not inherit a
+        // current-step HR/power speed-up on the chart.
+        val perStepCoeffs = engine.getStepCoefficients()
 
         chartManager?.setAdjustmentCoefficients(
             currentStepIndex = stepIndex,
@@ -769,9 +768,7 @@ class WorkoutEngineManager(
      */
     fun getPerStepCoefficients(): Map<String, Pair<Double, Double>>? {
         val engine = workoutEngine ?: return null
-        return if (engine.getAdjustmentScope() == AdjustmentScope.ONE_STEP) {
-            engine.getStepCoefficients()
-        } else null
+        return engine.getStepCoefficients()
     }
 
     // ==================== State Persistence ====================
