@@ -5,19 +5,19 @@ import android.Manifest
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.View
-import androidx.core.content.ContextCompat
 import android.widget.Button
 import android.widget.CheckBox
 
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import io.github.avikulin.thud.service.BluetoothPermissions
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.avikulin.thud.HUDService
@@ -72,6 +72,17 @@ class RemoteControlActivity : AppCompatActivity() {
     private var remoteConfigs: MutableList<RemoteConfig> = mutableListOf()
     private var selectedIndex: Int = -1
     private var appliedUnitSystem: UnitSystem = UnitSystem.METRIC
+
+    private val bluetoothConnectPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showAddRemoteDialog()
+        } else {
+            Toast.makeText(this, R.string.bluetooth_permission_denied, Toast.LENGTH_LONG).show()
+            showAutoDetectDialog()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -133,7 +144,7 @@ class RemoteControlActivity : AppCompatActivity() {
     private fun setupHeader() {
         findViewById<Button>(R.id.btnClose).setOnClickListener { finish() }
 
-        findViewById<Button>(R.id.btnAddRemote).setOnClickListener { showAddRemoteDialog() }
+        findViewById<Button>(R.id.btnAddRemote).setOnClickListener { requestBluetoothThenAddRemote() }
 
         btnDeleteRemote.setOnClickListener {
             if (selectedIndex in remoteConfigs.indices) {
@@ -476,6 +487,14 @@ class RemoteControlActivity : AppCompatActivity() {
 
     // ==================== Add Remote Dialog ====================
 
+    private fun requestBluetoothThenAddRemote() {
+        if (!BluetoothPermissions.hasConnect(this)) {
+            bluetoothConnectPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            return
+        }
+        showAddRemoteDialog()
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
     private fun showAddRemoteDialog() {
         // Use bonded Bluetooth devices instead of InputDevice list.
@@ -483,21 +502,19 @@ class RemoteControlActivity : AppCompatActivity() {
         // hardware keyboards (treadmill buttons), which clutters the list.
         // Bonded BT devices include paired remotes even when sleeping/disconnected.
         val bluetoothAdapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-        val hasBtPermission = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.BLUETOOTH_CONNECT
-        ) == PackageManager.PERMISSION_GRANTED
+        val hasBtPermission = BluetoothPermissions.hasConnect(this)
 
         val bondedDevices = if (bluetoothAdapter != null && hasBtPermission) {
             bluetoothAdapter.bondedDevices
                 ?.filter { device ->
-                    val name = device.name
-                    if (name.isNullOrBlank()) return@filter false
+                    val name = BluetoothPermissions.safeDeviceName(this, device, "")
+                    if (name.isBlank()) return@filter false
                     if (remoteConfigs.any { cfg -> cfg.deviceName == name }) return@filter false
                     // Only show peripheral/input devices (keyboards, remotes, gamepads)
                     val major = device.bluetoothClass?.majorDeviceClass
                     major == BluetoothClass.Device.Major.PERIPHERAL
                 }
-                ?.sortedBy { it.name }
+                ?.sortedBy { BluetoothPermissions.safeDeviceName(this, it, "") }
                 ?: emptyList()
         } else {
             emptyList()
@@ -508,11 +525,12 @@ class RemoteControlActivity : AppCompatActivity() {
             return
         }
 
-        val deviceNames = bondedDevices.map { it.name }.toTypedArray()
+        val deviceNames = bondedDevices.map { BluetoothPermissions.safeDeviceName(this, it, "") }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.remote_add_title))
             .setItems(deviceNames) { _, which ->
-                val name = bondedDevices[which].name ?: return@setItems
+                val name = deviceNames[which]
+                if (name.isBlank()) return@setItems
                 addRemoteAndSelect(name, name)
             }
             .setNeutralButton(getString(R.string.remote_add_auto_detect)) { _, _ ->

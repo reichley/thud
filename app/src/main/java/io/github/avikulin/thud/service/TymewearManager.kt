@@ -1,6 +1,5 @@
 package io.github.avikulin.thud.service
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
@@ -12,12 +11,10 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.util.TymewearProtocol
 
 /**
@@ -84,12 +81,7 @@ class TymewearManager(
     }
 
     private fun hasPermissions(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ContextCompat.checkSelfPermission(service, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-                ContextCompat.checkSelfPermission(service, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
+        return BluetoothPermissions.hasScanAndConnect(service)
     }
 
     /**
@@ -118,7 +110,11 @@ class TymewearManager(
      */
     @SuppressLint("MissingPermission")
     fun connectToDevice(device: BluetoothDevice) {
-        Log.d(TAG, "Connecting to ${device.name} (${device.address})")
+        if (!hasPermissions()) {
+            Log.w(TAG, "Missing Bluetooth permissions for Tymewear connect")
+            return
+        }
+        Log.d(TAG, "Connecting to ${BluetoothPermissions.safeDeviceName(service, device, device.address)} (${device.address})")
         cancelPendingReconnect()
         intentionalDisconnect = false
         connectionGeneration++
@@ -187,6 +183,10 @@ class TymewearManager(
 
     @SuppressLint("MissingPermission")
     fun connectToDeviceByMac(mac: String): Boolean {
+        if (!hasPermissions()) {
+            Log.w(TAG, "Missing Bluetooth permissions for Tymewear connect")
+            return false
+        }
         if (bluetoothAdapter == null) return false
         return try {
             val device = bluetoothAdapter?.getRemoteDevice(mac)
@@ -204,7 +204,15 @@ class TymewearManager(
 
     @SuppressLint("MissingPermission")
     fun getConnectedDeviceName(): String? {
-        return if (state.tymeConnected) connectedDevice?.name ?: state.tymeDeviceName else null
+        return if (state.tymeConnected) {
+            BluetoothPermissions.safeDeviceName(
+                service,
+                connectedDevice,
+                state.tymeDeviceName.ifEmpty { "TYME" }
+            )
+        } else {
+            null
+        }
     }
 
     fun getConnectedDeviceMac(): String? {
@@ -237,6 +245,7 @@ class TymewearManager(
 
     @SuppressLint("MissingPermission")
     fun refreshBatteryLevel() {
+        if (!hasPermissions()) return
         val gatt = bluetoothGatt ?: return
         if (!state.tymeConnected) return
         val battery = gatt.getService(TymewearProtocol.BATTERY_SERVICE_UUID)
@@ -292,8 +301,8 @@ class TymewearManager(
 
         @SuppressLint("MissingPermission")
         private fun resolveDeviceName(gatt: BluetoothGatt): String {
-            gatt.device.name?.takeIf { it.isNotBlank() }?.let { return it }
-            connectedDevice?.name?.takeIf { it.isNotBlank() }?.let { return it }
+            BluetoothPermissions.safeDeviceName(service, gatt.device, "").takeIf { it.isNotEmpty() }?.let { return it }
+            BluetoothPermissions.safeDeviceName(service, connectedDevice, "").takeIf { it.isNotEmpty() }?.let { return it }
             val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
             SavedBluetoothDevices.getAll(prefs)
                 .firstOrNull { it.mac == gatt.device.address }

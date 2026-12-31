@@ -1,13 +1,10 @@
 package io.github.avikulin.thud.service
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Service
 import android.bluetooth.*
 import android.bluetooth.le.*
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
@@ -139,20 +136,23 @@ class HrSensorManager(
             return false
         }
 
-        bluetoothLeScanner = bluetoothAdapter?.bluetoothLeScanner
-        return bluetoothLeScanner != null
+        bluetoothLeScanner = if (hasPermissions()) bluetoothAdapter?.bluetoothLeScanner else null
+        return bluetoothAdapter != null
     }
 
     /**
      * Check if Bluetooth permissions are granted.
      */
     private fun hasPermissions(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ContextCompat.checkSelfPermission(service, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(service, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
+        return BluetoothPermissions.hasScanAndConnect(service)
+    }
+
+    private fun ensureScanner(): Boolean {
+        if (!hasPermissions()) return false
+        if (bluetoothLeScanner == null) {
+            bluetoothLeScanner = bluetoothAdapter?.bluetoothLeScanner
         }
+        return bluetoothLeScanner != null
     }
 
     /**
@@ -312,7 +312,11 @@ class HrSensorManager(
 
     @SuppressLint("MissingPermission")
     private fun startScan() {
-        if (scanning || bluetoothLeScanner == null) return
+        if (!ensureScanner()) {
+            Log.w(TAG, "Missing Bluetooth permissions or scanner for HR scan")
+            return
+        }
+        if (scanning) return
 
         discoveredDevices.clear()
         discoveredMacs.clear()
@@ -366,7 +370,7 @@ class HrSensorManager(
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val device = result.device
-            val deviceName = device.name ?: "Unknown HR Sensor"
+            val deviceName = BluetoothPermissions.safeDeviceName(service, device, "Unknown HR Sensor")
 
             if (!discoveredMacs.add(device.address)) return
 
@@ -425,8 +429,12 @@ class HrSensorManager(
      */
     @SuppressLint("MissingPermission")
     fun connectToDevice(device: BluetoothDevice) {
+        if (!hasPermissions()) {
+            Log.w(TAG, "Missing Bluetooth permissions for HR connect")
+            return
+        }
         val mac = device.address
-        Log.d(TAG, "Connecting to ${device.name} ($mac)")
+        Log.d(TAG, "Connecting to ${BluetoothPermissions.safeDeviceName(service, device, mac)} ($mac)")
 
         statusText?.text = service.getString(R.string.hr_device_connecting)
 
@@ -493,8 +501,8 @@ class HrSensorManager(
         /** Resolve best available name: BLE cache → saved prefs → fallback. */
         @SuppressLint("MissingPermission")
         private fun resolveDeviceName(gatt: BluetoothGatt): String {
-            gatt.device.name?.let { return it }
-            connections[mac]?.device?.name?.let { return it }
+            BluetoothPermissions.safeDeviceName(service, gatt.device, "").takeIf { it.isNotEmpty() }?.let { return it }
+            BluetoothPermissions.safeDeviceName(service, connections[mac]?.device, "").takeIf { it.isNotEmpty() }?.let { return it }
             val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
             SavedBluetoothDevices.getAll(prefs).firstOrNull { it.mac == mac }?.name?.let { return it }
             return "HR Sensor"
@@ -516,7 +524,7 @@ class HrSensorManager(
 
                     // Only update saved name if BLE provided a real name (not null)
                     val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
-                    val bleName = gatt.device.name
+                    val bleName = BluetoothPermissions.safeDeviceName(service, gatt.device, "").takeIf { it.isNotEmpty() }
                     if (bleName != null) {
                         SavedBluetoothDevices.save(prefs, SavedBluetoothDevice(
                             mac = mac,
@@ -655,7 +663,7 @@ class HrSensorManager(
             handler.post {
                 val deviceName = resolveDeviceName(gatt)
                 // Update saved name if BLE now provides the real name (fixes "HR Sensor" from earlier)
-                val bleName = gatt.device.name
+                val bleName = BluetoothPermissions.safeDeviceName(service, gatt.device, "").takeIf { it.isNotEmpty() }
                 if (bleName != null) {
                     val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
                     val saved = SavedBluetoothDevices.getAll(prefs).firstOrNull { it.mac == mac }
@@ -837,6 +845,10 @@ class HrSensorManager(
      */
     @SuppressLint("MissingPermission")
     fun connectToDeviceByMac(mac: String) {
+        if (!hasPermissions()) {
+            Log.w(TAG, "Missing Bluetooth permissions for HR connect")
+            return
+        }
         if (bluetoothAdapter == null) return
         try {
             val device = bluetoothAdapter?.getRemoteDevice(mac)
@@ -853,6 +865,7 @@ class HrSensorManager(
      */
     @SuppressLint("MissingPermission")
     fun refreshBatteryLevel(mac: String) {
+        if (!hasPermissions()) return
         val conn = connections[mac] ?: return
         val batteryService = conn.gatt.getService(BATTERY_SERVICE)
         val batteryChar = batteryService?.getCharacteristic(BATTERY_LEVEL)

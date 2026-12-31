@@ -1,13 +1,10 @@
 package io.github.avikulin.thud.service
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Service
 import android.bluetooth.*
 import android.bluetooth.le.*
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -130,20 +127,23 @@ class StrydManager(
             return false
         }
 
-        bluetoothLeScanner = bluetoothAdapter?.bluetoothLeScanner
-        return bluetoothLeScanner != null
+        bluetoothLeScanner = if (hasPermissions()) bluetoothAdapter?.bluetoothLeScanner else null
+        return bluetoothAdapter != null
     }
 
     /**
      * Check if Bluetooth permissions are granted.
      */
     private fun hasPermissions(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ContextCompat.checkSelfPermission(service, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(service, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true // Older Android versions don't need runtime permissions for BLE
+        return BluetoothPermissions.hasScanAndConnect(service)
+    }
+
+    private fun ensureScanner(): Boolean {
+        if (!hasPermissions()) return false
+        if (bluetoothLeScanner == null) {
+            bluetoothLeScanner = bluetoothAdapter?.bluetoothLeScanner
         }
+        return bluetoothLeScanner != null
     }
 
     /**
@@ -308,7 +308,10 @@ class StrydManager(
 
         deviceListContainer?.removeAllViews()
 
-        val deviceRow = createDeviceRow(connectedDevice?.name ?: "Stryd", true)
+        val deviceRow = createDeviceRow(
+            BluetoothPermissions.safeDeviceName(service, connectedDevice, "Stryd"),
+            true
+        )
         deviceListContainer?.addView(deviceRow)
     }
 
@@ -370,7 +373,11 @@ class StrydManager(
      */
     @SuppressLint("MissingPermission")
     fun startScan() {
-        if (scanning || bluetoothLeScanner == null) return
+        if (!ensureScanner()) {
+            Log.w(TAG, "Missing Bluetooth permissions or scanner for foot pod scan")
+            return
+        }
+        if (scanning) return
 
         discoveredDevices.clear()
         discoveredMacs.clear()
@@ -429,7 +436,7 @@ class StrydManager(
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val device = result.device
-            val deviceName = device.name ?: return
+            val deviceName = BluetoothPermissions.safeDeviceName(service, device, "").takeIf { it.isNotEmpty() } ?: return
 
             // Only accept Stryd devices
             if (!deviceName.startsWith(STRYD_NAME_PREFIX)) return
@@ -463,7 +470,11 @@ class StrydManager(
      */
     @SuppressLint("MissingPermission")
     fun connectToDevice(device: BluetoothDevice) {
-        Log.d(TAG, "Connecting to ${device.name} (${device.address})")
+        if (!hasPermissions()) {
+            Log.w(TAG, "Missing Bluetooth permissions for foot pod connect")
+            return
+        }
+        Log.d(TAG, "Connecting to ${BluetoothPermissions.safeDeviceName(service, device, device.address)} (${device.address})")
 
         statusText?.text = service.getString(R.string.foot_pod_connecting)
 
@@ -511,7 +522,7 @@ class StrydManager(
                     Log.d(TAG, "Connected to GATT server")
                     reconnectAttempt = 0
                     // Save device to unified list for auto-connect
-                    val deviceName = gatt.device.name ?: "Stryd"
+                    val deviceName = BluetoothPermissions.safeDeviceName(service, gatt.device, "Stryd")
                     val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
                     SavedBluetoothDevices.save(prefs, SavedBluetoothDevice(
                         mac = gatt.device.address,
@@ -676,7 +687,7 @@ class StrydManager(
     private fun notifyConnected() {
         handler.post {
             state.strydConnected = true
-            val deviceName = connectedDevice?.name ?: "Stryd"
+            val deviceName = BluetoothPermissions.safeDeviceName(service, connectedDevice, "Stryd")
             listener?.onStrydConnected(deviceName)
 
             statusText?.text = service.getString(R.string.foot_pod_connected)
@@ -1107,7 +1118,11 @@ class StrydManager(
      */
     @SuppressLint("MissingPermission")
     fun getConnectedDeviceName(): String? {
-        return if (state.strydConnected) connectedDevice?.name else null
+        return if (state.strydConnected) {
+            BluetoothPermissions.safeDeviceName(service, connectedDevice, "").takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
     }
 
     /**
@@ -1123,6 +1138,10 @@ class StrydManager(
      */
     @SuppressLint("MissingPermission")
     fun connectToDeviceByMac(mac: String) {
+        if (!hasPermissions()) {
+            Log.w(TAG, "Missing Bluetooth permissions for foot pod connect")
+            return
+        }
         if (bluetoothAdapter == null) return
         try {
             val device = bluetoothAdapter?.getRemoteDevice(mac)
@@ -1147,6 +1166,7 @@ class StrydManager(
      */
     @SuppressLint("MissingPermission")
     fun refreshBatteryLevel() {
+        if (!hasPermissions()) return
         val gatt = bluetoothGatt ?: return
         if (!state.strydConnected) return
 
