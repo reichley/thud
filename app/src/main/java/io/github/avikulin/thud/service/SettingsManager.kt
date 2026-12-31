@@ -82,6 +82,7 @@ class SettingsManager(
         const val PREF_CALIBRATION_INCLINE_MIN = "calibration_incline_min"
         const val PREF_CALIBRATION_INCLINE_MAX = "calibration_incline_max"
         const val PREF_FIT_USE_STRYD_SPEED = "fit_use_stryd_speed"
+        const val PREF_FIT_INCLUDE_COURSE_GPS = "fit_include_course_gps"
         const val PREF_INCLINE_ADJUSTMENT = "incline_adjustment"
         /** Set once the old default adjustment of 1% has been migrated to 0. */
         const val PREF_INCLINE_TRUE_ZERO = "incline_adjustment_true_zero"
@@ -408,6 +409,7 @@ class SettingsManager(
 
     // FIT Export tab fields - Garmin Connect
     private var checkFitUseStrydSpeed: CheckBox? = null
+    private var dropdownFitIncludeCourseGps: OverlayDropdown? = null
     private var checkGarminAutoUpload: CheckBox? = null
     private var btnGarminLogin: Button? = null
 
@@ -473,6 +475,10 @@ class SettingsManager(
         state.calibrationInclineMinPercent = prefs.getFloat(PREF_CALIBRATION_INCLINE_MIN, 0f).toDouble()
         state.calibrationInclineMaxPercent = prefs.getFloat(PREF_CALIBRATION_INCLINE_MAX, 0f).toDouble()
         state.fitUseStrydSpeed = prefs.getBoolean(PREF_FIT_USE_STRYD_SPEED, true)
+        state.fitIncludeCourseGpsDefault = prefs.getBoolean(
+            PREF_FIT_INCLUDE_COURSE_GPS,
+            CourseGpsExportPolicy.DEFAULT_INCLUDE
+        )
         state.inclineAdjustment = prefs.getFloat(
             PREF_INCLINE_ADJUSTMENT,
             DEFAULT_INCLINE_ADJUSTMENT.toFloat()
@@ -2185,6 +2191,12 @@ class SettingsManager(
         }
     }
 
+    fun saveFitIncludeCourseGpsDefault(include: Boolean) {
+        state.fitIncludeCourseGpsDefault = include
+        prefs.edit { putBoolean(PREF_FIT_INCLUDE_COURSE_GPS, include) }
+        dropdownFitIncludeCourseGps?.select(if (include) 0 else 1)
+    }
+
     /**
      * Save calibration coefficients to SharedPreferences.
      * Called by HUDService after polynomial regression update.
@@ -2999,6 +3011,30 @@ class SettingsManager(
             }
             addView(checkFitUseStrydSpeed)
 
+            val gpsDefaultLabel = TextView(service).apply {
+                text = service.getString(R.string.fit_include_course_gps)
+                setTextColor(textColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = rowSpacing * 2
+                }
+            }
+            addView(gpsDefaultLabel)
+            val gpsDefaultLabels = listOf(
+                service.getString(R.string.fit_include_course_gps_yes),
+                service.getString(R.string.fit_include_course_gps_no)
+            )
+            dropdownFitIncludeCourseGps = createBoundDropdown(
+                labels = gpsDefaultLabels,
+                initialIndex = if (state.fitIncludeCourseGpsDefault) 0 else 1,
+                compact = false
+            ) { index ->
+                state.fitIncludeCourseGpsDefault = index == 0
+            }
+            addView(dropdownFitIncludeCourseGps!!.view)
+
             // ===== Garmin Connect Section =====
             val garminHeader = TextView(service).apply {
                 text = service.getString(R.string.garmin_upload_section)
@@ -3719,6 +3755,9 @@ class SettingsManager(
 
         // Save FIT Stryd speed setting
         state.fitUseStrydSpeed = checkFitUseStrydSpeed?.isChecked ?: state.fitUseStrydSpeed
+        dropdownFitIncludeCourseGps?.let { dropdown ->
+            state.fitIncludeCourseGpsDefault = dropdown.selectedIndex == 0
+        }
 
         // Save Garmin Connect upload setting
         state.garminAutoUploadEnabled = checkGarminAutoUpload?.isChecked ?: state.garminAutoUploadEnabled
@@ -3796,6 +3835,7 @@ class SettingsManager(
             putFloat(PREF_CALIBRATION_INCLINE_MIN, state.calibrationInclineMinPercent.toFloat())
             putFloat(PREF_CALIBRATION_INCLINE_MAX, state.calibrationInclineMaxPercent.toFloat())
             putBoolean(PREF_FIT_USE_STRYD_SPEED, state.fitUseStrydSpeed)
+            putBoolean(PREF_FIT_INCLUDE_COURSE_GPS, state.fitIncludeCourseGpsDefault)
             putFloat(PREF_INCLINE_ADJUSTMENT, state.inclineAdjustment.toFloat())
             putFloat(PREF_INCLINE_POWER_COEFFICIENT, state.inclinePowerCoefficient.toFloat())
             putFloat(PREF_USER_WEIGHT_KG, state.userWeightKg.toFloat())
@@ -3935,6 +3975,7 @@ class SettingsManager(
         cachedCalibrationPoints = emptyList()
         dropdownInclineAdjustment = null
         checkFitUseStrydSpeed = null
+        dropdownFitIncludeCourseGps = null
         settingsHrZoneSlider = null
         settingsPowerZoneSlider = null
         settingsVeZoneSlider = null

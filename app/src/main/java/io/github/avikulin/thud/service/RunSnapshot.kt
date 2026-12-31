@@ -38,5 +38,7 @@ data class RunSnapshot(
     val tymewearId: String = "",
     val courseTrack: CourseGeometry.CourseTrack? = null,
     val courseName: String? = null,
-    val courseTopoEnabled: Boolean = true
+    val courseTopoEnabled: Boolean = true,
+    /** Null until the user (or timeout) chooses whether to keep GPS and the course map. */
+    val includeCourseGps: Boolean? = null
 )

@@ -38,6 +38,8 @@ import io.github.avikulin.thud.service.BluetoothPermissions
 import io.github.avikulin.thud.service.BluetoothSensorDialogManager
 import io.github.avikulin.thud.ui.BluetoothPermissionActivity
 import io.github.avikulin.thud.service.ChartManager
+import io.github.avikulin.thud.service.CourseGpsExportDialogManager
+import io.github.avikulin.thud.service.CourseGpsExportPolicy
 import io.github.avikulin.thud.service.CourseMapSummaryDialogManager
 import io.github.avikulin.thud.service.CourseModeManager
 import io.github.avikulin.thud.service.CoursePickerDialogManager
@@ -226,6 +228,8 @@ class HUDService : Service(),
     private lateinit var courseModeManager: CourseModeManager
     private lateinit var coursePickerDialogManager: CoursePickerDialogManager
     private lateinit var courseMapSummaryDialogManager: CourseMapSummaryDialogManager
+    private lateinit var courseGpsExportDialogManager: CourseGpsExportDialogManager
+    private var courseGpsPromptSnapshot: RunSnapshot? = null
     private lateinit var workoutPanelManager: WorkoutPanelManager
     private val workoutPanelStopTapGate = WorkoutPanelStop.TapGate()
     private lateinit var popupManager: PopupManager
@@ -477,6 +481,7 @@ class HUDService : Service(),
             }
         }
         courseMapSummaryDialogManager = CourseMapSummaryDialogManager(this, windowManager, state)
+        courseGpsExportDialogManager = CourseGpsExportDialogManager(this, windowManager, state)
         coursePickerDialogManager = CoursePickerDialogManager(
             this, windowManager, state, serviceScope, courseModeManager,
             GarminCourseClient(garminUploader)
@@ -799,6 +804,7 @@ class HUDService : Service(),
      * Use this when starting a new free run or a new structured workout.
      */
     private fun startNewRun() {
+        applyCourseGpsPromptDefault()
         val existingDataCount = workoutRecorder.getDataPointCount()
         Log.d(TAG, "startNewRun: existingData=$existingDataCount. Caller: ${Thread.currentThread().stackTrace[3].methodName}")
 
@@ -1046,8 +1052,64 @@ class HUDService : Service(),
             }
             return false
         }
-        exportWorkoutToFit(snapshot)
+        beginExportOrPrompt(snapshot)
         return true
+    }
+
+    /**
+     * Course runs wait for a Yes/No choice (or timeout) before FIT export.
+     * The pending snapshot is already on disk, so the run cannot be lost.
+     */
+    private fun beginExportOrPrompt(snapshot: RunSnapshot) {
+        if (CourseGpsExportPolicy.needsChoice(snapshot)) {
+            mainHandler.post { showCourseGpsExportPrompt(snapshot) }
+        } else {
+            exportWorkoutToFit(resolveCourseGpsSnapshot(snapshot))
+        }
+    }
+
+    private fun resolveCourseGpsSnapshot(snapshot: RunSnapshot): RunSnapshot {
+        val include = CourseGpsExportPolicy.includeGps(snapshot, state.fitIncludeCourseGpsDefault)
+        val decided = CourseGpsExportPolicy.withChoice(snapshot, include)
+        if (decided.includeCourseGps != snapshot.includeCourseGps) {
+            pendingFitExportStore.save(decided)
+        }
+        return decided
+    }
+
+    private fun showCourseGpsExportPrompt(snapshot: RunSnapshot) {
+        if (courseGpsExportDialogManager.isShowing) {
+            if (courseGpsPromptSnapshot?.startTimeMs == snapshot.startTimeMs) return
+            applyCourseGpsPromptDefault()
+        }
+        courseGpsPromptSnapshot = snapshot
+        courseGpsExportDialogManager.show(
+            defaultInclude = state.fitIncludeCourseGpsDefault
+        ) { include ->
+            courseGpsPromptSnapshot = null
+            settingsManager.saveFitIncludeCourseGpsDefault(include)
+            val decided = CourseGpsExportPolicy.withChoice(snapshot, include)
+            pendingFitExportStore.save(decided)
+            exportWorkoutToFit(decided)
+            processNextPendingCourseGpsPrompt()
+        }
+    }
+
+    private fun applyCourseGpsPromptDefault() {
+        val snapshot = courseGpsPromptSnapshot ?: return
+        if (!courseGpsExportDialogManager.isShowing && snapshot.includeCourseGps != null) return
+        courseGpsExportDialogManager.dismiss(invokeChoice = false)
+        courseGpsPromptSnapshot = null
+        val decided = resolveCourseGpsSnapshot(snapshot)
+        exportWorkoutToFit(decided)
+    }
+
+    private fun processNextPendingCourseGpsPrompt() {
+        if (courseGpsExportDialogManager.isShowing) return
+        val next = pendingFitExportStore.listPending().firstOrNull {
+            CourseGpsExportPolicy.needsChoice(it)
+        } ?: return
+        showCourseGpsExportPrompt(next)
     }
 
     /**
@@ -1149,7 +1211,11 @@ class HUDService : Service(),
             tasks.mapIndexed { i, t -> if (i == 0) t.copy(isGarminPrimary = true) else t }
         else tasks
 
-        val courseMapFile = publishCourseMapSummary(snapshot)
+        val includeCourseGps = CourseGpsExportPolicy.includeGps(
+            snapshot,
+            state.fitIncludeCourseGpsDefault
+        )
+        val courseMapFile = if (includeCourseGps) publishCourseMapSummary(snapshot) else null
 
         var garminResult: FitFileExporter.FitExportResult? = null
         var exportedCount = 0
@@ -1181,7 +1247,8 @@ class HUDService : Service(),
                 calibrationInclineMaxPercent = state.calibrationInclineMaxPercent,
                 tymewearId = snapshot.tymewearId,
                 activeDfaSensorMac = snapshot.activeDfaSensorMac,
-                garminWorkoutId = snapshot.garminWorkoutId
+                garminWorkoutId = snapshot.garminWorkoutId,
+                includeCourseGps = includeCourseGps
             )
             if (fitResult != null) {
                 exportedCount++
@@ -1245,8 +1312,11 @@ class HUDService : Service(),
             Toast.makeText(this, getString(R.string.fit_export_retrying), Toast.LENGTH_SHORT).show()
         }
         pending.forEach { snapshot ->
-            exportWorkoutToFit(snapshot)
+            if (!CourseGpsExportPolicy.needsChoice(snapshot)) {
+                exportWorkoutToFit(resolveCourseGpsSnapshot(snapshot))
+            }
         }
+        mainHandler.post { processNextPendingCourseGpsPrompt() }
     }
 
     private fun showFitExportFailureDialog(snapshot: RunSnapshot) {
@@ -4470,6 +4540,10 @@ class HUDService : Service(),
         dismissFreeRunDialog()
         dismissResumeRunDialog()
         dismissFitExportFailureDialog()
+        if (::courseGpsExportDialogManager.isInitialized) {
+            courseGpsPromptSnapshot = null
+            courseGpsExportDialogManager.dismiss()
+        }
         dismissCertificateErrorDialog()
         dismissGarminLoginOverlay(ticket = null)
         dismissAccessibilityDialog()
