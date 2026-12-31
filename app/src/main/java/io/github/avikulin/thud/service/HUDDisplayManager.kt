@@ -505,7 +505,7 @@ class HUDDisplayManager(
      *
      * @param connected Whether the HR sensor is connected
      */
-    fun updateHrSensorStatus(connected: Boolean) {
+    fun updateHrSensorStatus(connected: Boolean, reconnecting: Boolean = false) {
         mainHandler.post {
             tvHrLabel?.setTextColor(if (connected) colorTextLabel else colorTextLabelDim)
         }
@@ -583,10 +583,14 @@ class HUDDisplayManager(
      * @param metric The selected metric type: "power", "cadence", "stryd_pace"
      * @param connected Whether the foot pod is connected
      */
-    fun updateFootPod(metric: String, connected: Boolean) {
+    fun updateFootPod(metric: String, connected: Boolean, reconnecting: Boolean = false) {
         mainHandler.post {
             if (!connected) {
-                tvFootPodValue?.text = service.getString(R.string.foot_pod_not_connected)
+                tvFootPodValue?.text = if (reconnecting) {
+                    service.getString(R.string.bt_status_reconnecting)
+                } else {
+                    service.getString(R.string.foot_pod_not_connected)
+                }
                 tvFootPodLabel?.text = service.getString(R.string.label_foot_pod)
                 tvFootPodUnit?.text = ""
                 HudGlassTiles.apply(footPodBox)
@@ -668,10 +672,14 @@ class HUDDisplayManager(
      * Update the Tymewear tile. [metric] is one of [TymewearManager.METRIC_BREATH_RATE],
      * [TymewearManager.METRIC_TIDAL_VOLUME], or [TymewearManager.METRIC_MINUTE_VENTILATION].
      */
-    fun updateBreathing(metric: String, connected: Boolean) {
+    fun updateBreathing(metric: String, connected: Boolean, reconnecting: Boolean = false) {
         mainHandler.post {
             if (!connected) {
-                tvBreathingValue?.text = service.getString(R.string.breathing_not_connected)
+                tvBreathingValue?.text = if (reconnecting) {
+                    service.getString(R.string.bt_status_reconnecting)
+                } else {
+                    service.getString(R.string.breathing_not_connected)
+                }
                 tvBreathingLabel?.text = service.getString(R.string.label_breathing)
                 tvBreathingUnit?.text = ""
                 HudGlassTiles.apply(breathingBox)
