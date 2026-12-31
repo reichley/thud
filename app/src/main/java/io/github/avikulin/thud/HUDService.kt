@@ -77,6 +77,7 @@ import io.github.avikulin.thud.service.UserExportSettings
 import io.github.avikulin.thud.service.RemoteControlBridge
 import io.github.avikulin.thud.service.RemoteControlManager
 import io.github.avikulin.thud.service.SavedBluetoothDevices
+import io.github.avikulin.thud.service.StartupProfilePolicy
 import io.github.avikulin.thud.service.ScreenshotManager
 import io.github.avikulin.thud.service.SensorDeviceType
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -358,12 +359,15 @@ class HUDService : Service(),
         // CRITICAL: Must happen BEFORE any getSharedPreferences() or Room DB access,
         // because Android caches SharedPreferences on first open.
         ProfileManager.ensureRegistryExists(applicationContext)
-        var activeProfile = ProfileManager.getActiveProfile(applicationContext)
+        // Boot, app update, and any other cold start open Guest. An intentional
+        // profile switch is the only restart that keeps the selected profile.
+        var activeProfile = ProfileManager.activateProfileForServiceStart(applicationContext)
 
-        // PIN challenge on startup: if last user had a PIN and didn't just authenticate
-        // via the user dropdown, defer a PIN prompt until the HUD is visible.
+        // PIN challenge on startup: only when this start kept a PIN-locked profile
+        // and the user did not just authenticate via the user dropdown.
         // Profile data is loaded optimistically; on Cancel we switch to Guest.
-        if (activeProfile.pinHash != null && !ProfileManager.consumeAuthenticatedSwitch(applicationContext)) {
+        val authenticatedSwitch = ProfileManager.consumeAuthenticatedSwitch(applicationContext)
+        if (StartupProfilePolicy.requiresStartupPin(activeProfile.pinHash, authenticatedSwitch)) {
             Log.d(TAG, "Last user (${activeProfile.name}) has PIN — will prompt after HUD shown")
             pendingPinChallenge = true
             startupPinBlocking = true
@@ -500,9 +504,7 @@ class HUDService : Service(),
                 }
             }
         }
-        serviceScope.launch(Dispatchers.IO) {
-            courseModeManager.restoreSelectedCourse()
-        }
+        courseModeManager.startSessionWithNoCourse()
 
         workoutPanelManager = WorkoutPanelManager(this, windowManager, state)
         workoutPanelManager.listener = this
@@ -816,6 +818,12 @@ class HUDService : Service(),
             workoutEngineManager.resetWorkout()
         }
 
+        // A previous run that is being saved/cleared must not leave its course
+        // loaded for the next run. A course picked before the belt moved stays.
+        if (existingDataCount > 0) {
+            courseModeManager.unloadCourseAfterFinishedRun()
+        }
+
         // Clear and start fresh
         workoutRecorder.clearData()
         chartManager.clearData()
@@ -873,6 +881,7 @@ class HUDService : Service(),
         chartManager.clearData()
         chartManager.clearPlannedSegments()
         courseModeManager.onRunReset()
+        courseModeManager.unloadCourseAfterFinishedRun()
         hudDisplayManager.updateTrainingMetrics(0.0)  // Reset TSS display
         hudDisplayManager.updateDistance(0.0)  // Reset distance display
         hudDisplayManager.updateClimb(0.0)  // Reset climb display
@@ -1973,8 +1982,10 @@ class HUDService : Service(),
             return
         }
 
-        // Set the flag only once the switch is actually going to restart.
-        // Setting it earlier would skip the next startup PIN if this switch is blocked.
+        // Set the flags only once the switch is actually going to restart.
+        // Setting them earlier would skip Guest-on-start or the next startup PIN
+        // if this switch is blocked.
+        ProfileManager.markProfileSwitchRestart(applicationContext)
         if (pinJustVerified) {
             ProfileManager.setAuthenticatedSwitch(applicationContext)
         }
