@@ -30,6 +30,8 @@
     <color name="text_primary">#FFFFFF</color>
     <color name="text_label">#99AAAAC8</color>
     <color name="text_label_dim">#8888A8</color>
+    <!-- Amber warning for stale or reconnecting GlassOS telemetry. Saturation kept high for DRM. -->
+    <color name="hud_telemetry_warning">#FFAA00</color>
     <color name="text_on_zone">#CCFFFFFF</color>
 
     <!-- Box backgrounds -->

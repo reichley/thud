@@ -58,6 +58,7 @@ import io.github.avikulin.thud.service.StartRequest
 import io.github.avikulin.thud.service.UserProfile
 import io.github.avikulin.thud.service.ServiceStateHolder
 import io.github.avikulin.thud.service.SettingsManager
+import io.github.avikulin.thud.service.TelemetryFreshness
 import io.github.avikulin.thud.service.TelemetryManager
 import io.github.avikulin.thud.service.WorkoutEngineManager
 import io.github.avikulin.thud.service.WorkoutPanelManager
@@ -2838,6 +2839,7 @@ class HUDService : Service(),
                 // (GlassOS sends IDLE after restart, but our run is still in memory)
                 state.isReconnecting.set(true)
             }
+            hudDisplayManager.updateTelemetryLinkState(TelemetryFreshness.LinkState.LIVE)
         }
     }
 
@@ -2854,7 +2856,15 @@ class HUDService : Service(),
     }
 
     override fun onConnectionLost() {
-        // Connection lost - telemetry will stop updating
+        mainHandler.post {
+            hudDisplayManager.updateTelemetryLinkState(TelemetryFreshness.LinkState.RECONNECTING)
+        }
+    }
+
+    override fun onTelemetryLinkState(linkState: TelemetryFreshness.LinkState) {
+        mainHandler.post {
+            hudDisplayManager.updateTelemetryLinkState(linkState)
+        }
     }
 
     override fun onCertificatesNotFound(missingFiles: List<String>, certsDirectory: String) {
