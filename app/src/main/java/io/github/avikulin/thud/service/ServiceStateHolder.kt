@@ -264,6 +264,9 @@ class ServiceStateHolder {
     // ==================== FIT Export Speed Source ====================
     @Volatile var fitUseStrydSpeed = true   // default ON: use Stryd speed when available
 
+    // Remembered Yes/No for course GPS + map. Prompt timeout uses this value.
+    @Volatile var fitIncludeCourseGpsDefault = true
+
     // ==================== Garmin Connect Upload ====================
     @Volatile var garminAutoUploadEnabled = false
 
