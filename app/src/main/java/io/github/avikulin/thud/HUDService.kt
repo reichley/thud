@@ -61,7 +61,12 @@ import io.github.avikulin.thud.ui.panel.WorkoutPanelStop
 import io.github.avikulin.thud.service.WorkoutRecorder
 import io.github.avikulin.thud.service.StrydManager
 import io.github.avikulin.thud.service.TymewearManager
+import io.github.avikulin.thud.service.FitExportDecision
+import io.github.avikulin.thud.service.FitExportLifecycle
+import io.github.avikulin.thud.service.PendingFitExportStore
 import io.github.avikulin.thud.service.RunPersistenceManager
+import io.github.avikulin.thud.service.RunSnapshot
+import io.github.avikulin.thud.service.UserExportSettings
 import io.github.avikulin.thud.service.RemoteControlBridge
 import io.github.avikulin.thud.service.RemoteControlManager
 import io.github.avikulin.thud.service.SavedBluetoothDevices
@@ -97,6 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -187,47 +193,6 @@ class HUDService : Service(),
         }
     }
 
-    // ==================== Run Export Snapshot ====================
-    // Immutable snapshot of ALL data needed for FIT export.
-    // Captured BEFORE any cleanup to prevent race conditions.
-
-    /**
-     * User settings needed for FIT export metrics calculation.
-     */
-    data class UserExportSettings(
-        val hrRest: Int,           // Resting HR for HR-based TSS
-        val lthrBpm: Int,          // Lactate Threshold HR
-        val ftpWatts: Int,         // Functional Threshold Power
-        val thresholdPaceKph: Double, // Threshold pace (fallback TSS)
-        // FIT device identification (for Garmin Training Status compatibility)
-        val fitManufacturer: Int,
-        val fitProductId: Int,
-        val fitDeviceSerial: Long,
-        val fitSoftwareVersion: Int
-    )
-
-    /**
-     * Complete snapshot of run data for FIT export.
-     * Captures all data needed BEFORE any cleanup operations.
-     */
-    data class RunSnapshot(
-        val workoutName: String,
-        val startTimeMs: Long,
-        val workoutData: List<WorkoutDataPoint>,
-        val pauseEvents: List<io.github.avikulin.thud.service.PauseEvent>,
-        val executionSteps: List<ExecutionStep>?,  // null for free runs (flattened for runtime)
-        val originalSteps: List<io.github.avikulin.thud.data.entity.WorkoutStep>?,  // null for free runs (hierarchical for FIT)
-        val garminWorkoutId: Long? = null,  // Garmin Connect workoutId for training_file pairing
-        val userSettings: UserExportSettings,
-        val hrSensors: List<Pair<String, String>> = emptyList(),  // index-ordered (MAC, name) for FIT field labels
-        val rrIntervalsBySensor: Map<String, List<Pair<Long, Float>>> = emptyMap(),
-        val activeDfaSensorMac: String = "",
-        val tymewearId: String = "",
-        val courseTrack: CourseGeometry.CourseTrack? = null,
-        val courseName: String? = null,
-        val courseTopoEnabled: Boolean = true
-    )
-
     // Coroutine scope for background work
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -284,6 +249,7 @@ class HUDService : Service(),
     private var connectivityCallback: ConnectivityManager.NetworkCallback? = null
     private var workoutStartTimeMs: Long = 0
     private var workoutDataExported = false  // Tracks if FIT export already happened for current session
+    private val inFlightFitExports = ConcurrentHashMap.newKeySet<Long>()
     private var lastWorkoutName: String? = null  // Stores workout name before engine stop (since getCurrentWorkout() returns null after stop)
 
     // Training metrics update throttling (every 5 seconds)
@@ -309,6 +275,9 @@ class HUDService : Service(),
 
     // Run persistence
     private lateinit var runPersistenceManager: RunPersistenceManager
+    private lateinit var pendingFitExportStore: PendingFitExportStore
+    private lateinit var fitExportLifecycle: FitExportLifecycle
+    private var fitExportFailureDialogView: LinearLayout? = null
 
     // Screenshot capture
     private lateinit var screenshotManager: ScreenshotManager
@@ -406,6 +375,8 @@ class HUDService : Service(),
         // Initialize run persistence manager with profile-specific directory
         val activeProfileDir = ProfileManager.profileDir(applicationContext, activeProfile.id)
         runPersistenceManager = RunPersistenceManager(this, activeProfileDir)
+        pendingFitExportStore = PendingFitExportStore(activeProfileDir)
+        fitExportLifecycle = FitExportLifecycle(pendingFitExportStore)
 
         // Initialize screenshot manager
         screenshotManager = ScreenshotManager(this, serviceScope)
@@ -785,12 +756,12 @@ class HUDService : Service(),
                 ?: getString(R.string.free_run_name)
             Log.d(TAG, "startNewRun: saving existing run as '$workoutName'")
             val snapshot = createRunSnapshot(workoutName)
+            if (snapshot != null && !prepareFinishedRunExport(snapshot)) {
+                Log.e(TAG, "startNewRun: keeping current run because FIT backup failed")
+                return
+            }
             // Reset AFTER snapshot captures executionSteps
             workoutEngineManager.resetWorkout()
-            if (snapshot != null) {
-                extractAndSaveCalibrationData(snapshot)
-                exportWorkoutToFit(snapshot)
-            }
         }
 
         // Clear and start fresh
@@ -864,8 +835,8 @@ class HUDService : Service(),
         tssGeneration++
         lastTrainingMetricsUpdateMs = Long.MAX_VALUE
         // DFA calculators are NOT reset here — they are per-sensor, independent of run lifecycle
-        // Clear persisted data and stop persistence
-        runPersistenceManager.clearPersistedRun()
+        // Crash-recovery file is cleared only after a confirmed FIT write,
+        // an intentional too-short skip, or when a new run overwrites it.
         stopPersistence()
     }
 
@@ -882,13 +853,16 @@ class HUDService : Service(),
         // Export if there's unsaved data
         if (dataCount > 0 && !workoutDataExported) {
             val snapshot = createRunSnapshot(workoutName)
-            if (snapshot != null) {
-                extractAndSaveCalibrationData(snapshot)
-                exportWorkoutToFit(snapshot)
+            if (snapshot != null && !prepareFinishedRunExport(snapshot)) {
+                Log.e(TAG, "saveAndClearRun: keeping run because FIT backup failed")
+                return
             }
         }
 
         resetRunState()
+        if (!pendingFitExportStore.hasPending()) {
+            runPersistenceManager.clearPersistedRun()
+        }
     }
 
     /**
@@ -986,23 +960,13 @@ class HUDService : Service(),
     }
 
     /**
-     * Export workout data to FIT file using a pre-captured snapshot.
-     * The snapshot must be created BEFORE any cleanup operations.
-     *
-     * @param snapshot Immutable snapshot containing all export data
+     * Persist a finished run, then start FIT export.
+     * Returns false when the durable backup could not be written; callers must
+     * keep the in-memory run in that case.
      */
-    private fun exportWorkoutToFit(snapshot: RunSnapshot) {
-        // Check if already exported for this session
-        if (workoutDataExported) {
-            Log.w(TAG, "Workout data already exported, skipping")
-            mainHandler.post {
-                Toast.makeText(this, getString(R.string.fit_export_already_exported), Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-
-        // Skip export for runs shorter than 1 minute
-        if (snapshot.workoutData.size < 60) {
+    private fun prepareFinishedRunExport(snapshot: RunSnapshot): Boolean {
+        extractAndSaveCalibrationData(snapshot)
+        if (!FitExportLifecycle.shouldExport(snapshot.workoutData.size)) {
             Log.d(TAG, "Skipping export - run too short (${snapshot.workoutData.size} seconds)")
             mainHandler.post {
                 Toast.makeText(this, getString(R.string.fit_export_too_short), Toast.LENGTH_SHORT).show()
@@ -1010,129 +974,266 @@ class HUDService : Service(),
             serviceScope.launch(Dispatchers.IO) {
                 publishCourseMapSummary(snapshot)
             }
+            return true
+        }
+        if (!fitExportLifecycle.persistBeforeExport(snapshot)) {
+            Log.e(TAG, "Failed to persist pending FIT export for start=${snapshot.startTimeMs}")
+            persistCurrentRunState()
+            mainHandler.post {
+                Toast.makeText(this, getString(R.string.fit_export_persist_failed), Toast.LENGTH_LONG).show()
+                showFitExportFailureDialog(snapshot)
+            }
+            return false
+        }
+        exportWorkoutToFit(snapshot)
+        return true
+    }
+
+    /**
+     * Export workout data to FIT file using a pre-captured snapshot.
+     * The snapshot must already be stored in [pendingFitExportStore].
+     */
+    private fun exportWorkoutToFit(snapshot: RunSnapshot) {
+        if (!inFlightFitExports.add(snapshot.startTimeMs)) {
+            Log.d(TAG, "FIT export already in flight for start=${snapshot.startTimeMs}")
             return
         }
 
-        // Log step indices for debugging
         val stepIndices = snapshot.workoutData.map { it.stepIndex }.distinct()
         Log.d(TAG, "exportWorkoutToFit(snapshot): workoutName=${snapshot.workoutName}, " +
             "dataSize=${snapshot.workoutData.size}, pauseEvents=${snapshot.pauseEvents.size}, " +
             "executionSteps=${snapshot.executionSteps?.size ?: "null"}, stepIndices=$stepIndices")
 
-        // Mark as exported BEFORE async operation to prevent race conditions
-        workoutDataExported = true
+        if (snapshot.startTimeMs == workoutStartTimeMs) {
+            workoutDataExported = true
+        }
 
-        // Export in background to avoid blocking UI
         serviceScope.launch(Dispatchers.IO) {
-            val rrBySensor = snapshot.rrIntervalsBySensor
-            val rrCapableCount = rrBySensor.size
-
-            // Build export tasks: one file per RR-capable sensor, or single file if 0-1
-            data class FitExportTask(
-                val rrIntervals: List<Pair<Long, Float>>?,
-                val filenameSuffix: String?,
-                val isGarminPrimary: Boolean
-            )
-
-            val sensorNames = snapshot.hrSensors.associate { (mac, name) -> mac to name }
-            val tasks: List<FitExportTask> = when {
-                rrCapableCount == 0 -> listOf(FitExportTask(null, null, true))
-                rrCapableCount == 1 -> {
-                    val (_, rrData) = rrBySensor.entries.first()
-                    listOf(FitExportTask(rrData, null, true))
-                }
-                else -> rrBySensor.map { (mac, rrData) ->
-                    val shortName = sensorNames[mac]
-                        ?.replace(Regex("[^a-zA-Z0-9]"), "")
-                        ?: mac.takeLast(5).replace(":", "")
-                    FitExportTask(
-                        rrIntervals = rrData,
-                        filenameSuffix = shortName,
-                        isGarminPrimary = (mac == snapshot.activeDfaSensorMac)
+            try {
+                var attempt = 0
+                var lastWrite: FitWriteResult? = null
+                while (attempt < FitExportLifecycle.MAX_ATTEMPTS) {
+                    attempt++
+                    lastWrite = writeSnapshotFitFiles(snapshot)
+                    val confirmed = FitExportLifecycle.exportConfirmed(
+                        lastWrite.exportedCount,
+                        lastWrite.expectedCount
                     )
+                    when (fitExportLifecycle.onAttemptResult(snapshot.startTimeMs, confirmed, attempt)) {
+                        FitExportDecision.CLEARED -> {
+                            onFitExportConfirmed(snapshot, lastWrite!!)
+                            return@launch
+                        }
+                        FitExportDecision.RETRY -> {
+                            Log.w(TAG, "FIT export attempt $attempt failed for ${snapshot.workoutName}; retrying")
+                            delay(FitExportLifecycle.retryDelayMs(attempt))
+                        }
+                        FitExportDecision.KEEP_AND_NOTIFY -> {
+                            Log.e(TAG, "FIT export failed after $attempt attempts for ${snapshot.workoutName}")
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(
+                                    this@HUDService,
+                                    getString(R.string.fit_export_failed),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                showFitExportFailureDialog(snapshot)
+                            }
+                            return@launch
+                        }
+                    }
                 }
-            }
-
-            // If no task is marked primary, mark first
-            val finalTasks = if (tasks.none { it.isGarminPrimary })
-                tasks.mapIndexed { i, t -> if (i == 0) t.copy(isGarminPrimary = true) else t }
-            else tasks
-
-            val courseMapFile = publishCourseMapSummary(snapshot)
-
-            var garminResult: FitFileExporter.FitExportResult? = null
-            var exportedCount = 0
-
-            for (task in finalTasks) {
-                val fitResult = fitFileExporter.exportWorkout(
-                    workoutData = snapshot.workoutData,
-                    workoutName = snapshot.workoutName,
-                    startTimeMs = snapshot.startTimeMs,
-                    userHrRest = snapshot.userSettings.hrRest,
-                    userLthr = snapshot.userSettings.lthrBpm,
-                    userFtpWatts = snapshot.userSettings.ftpWatts,
-                    thresholdPaceKph = snapshot.userSettings.thresholdPaceKph,
-                    pauseEvents = snapshot.pauseEvents,
-                    executionSteps = snapshot.executionSteps,
-                    originalSteps = snapshot.originalSteps,
-                    fitManufacturer = snapshot.userSettings.fitManufacturer,
-                    fitProductId = snapshot.userSettings.fitProductId,
-                    fitDeviceSerial = snapshot.userSettings.fitDeviceSerial,
-                    fitSoftwareVersion = snapshot.userSettings.fitSoftwareVersion,
-                    hrSensors = snapshot.hrSensors,
-                    rrIntervals = task.rrIntervals,
-                    filenameSuffix = task.filenameSuffix,
-                    useStrydSpeed = state.fitUseStrydSpeed,
-                    paceCoefficient = state.paceCoefficient,
-                    speedCalibrationB = state.speedCalibrationB,
-                    polynomialCoefficients = if (state.speedCalibrationAuto) state.getPolynomialCoefficients() else null,
-                    calibrationInclineMinPercent = state.calibrationInclineMinPercent,
-                    calibrationInclineMaxPercent = state.calibrationInclineMaxPercent,
-                    tymewearId = snapshot.tymewearId,
-                    activeDfaSensorMac = snapshot.activeDfaSensorMac,
-                    garminWorkoutId = snapshot.garminWorkoutId
-                )
-                if (fitResult != null) {
-                    exportedCount++
-                    if (task.isGarminPrimary) garminResult = fitResult
-                }
-            }
-
-            if (exportedCount > 0) {
-                // Clear persisted data on successful export
-                runPersistenceManager.clearPersistedRun()
-                stopPersistence()
-
-                val toastResult = garminResult ?: return@launch
-                withContext(Dispatchers.Main) {
-                    val msg = if (exportedCount == 1)
-                        getString(R.string.fit_export_success, toastResult.displayPath)
-                    else
-                        getString(R.string.fit_export_success_multi, exportedCount)
-                    Toast.makeText(this@HUDService, msg, Toast.LENGTH_LONG).show()
-                }
-
-                // Auto-upload primary file to Garmin Connect if enabled
-                if (state.garminAutoUploadEnabled) {
-                    val screenshotFile = findLastScreenshot(snapshot.workoutName, snapshot.startTimeMs)
-                    uploadToGarminConnect(
-                        toastResult,
-                        snapshot.workoutName,
-                        snapshot.startTimeMs,
-                        screenshotFile = screenshotFile,
-                        courseMapFile = courseMapFile
-                    )
-                }
-            } else {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        this@HUDService,
-                        getString(R.string.fit_export_failed),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            } finally {
+                inFlightFitExports.remove(snapshot.startTimeMs)
             }
         }
+    }
+
+    private data class FitWriteResult(
+        val exportedCount: Int,
+        val expectedCount: Int,
+        val garminResult: FitFileExporter.FitExportResult?,
+        val courseMapFile: File?
+    )
+
+    private suspend fun writeSnapshotFitFiles(snapshot: RunSnapshot): FitWriteResult {
+        val rrBySensor = snapshot.rrIntervalsBySensor
+        val rrCapableCount = rrBySensor.size
+
+        data class FitExportTask(
+            val rrIntervals: List<Pair<Long, Float>>?,
+            val filenameSuffix: String?,
+            val isGarminPrimary: Boolean
+        )
+
+        val sensorNames = snapshot.hrSensors.associate { (mac, name) -> mac to name }
+        val tasks: List<FitExportTask> = when {
+            rrCapableCount == 0 -> listOf(FitExportTask(null, null, true))
+            rrCapableCount == 1 -> {
+                val (_, rrData) = rrBySensor.entries.first()
+                listOf(FitExportTask(rrData, null, true))
+            }
+            else -> rrBySensor.map { (mac, rrData) ->
+                val shortName = sensorNames[mac]
+                    ?.replace(Regex("[^a-zA-Z0-9]"), "")
+                    ?: mac.takeLast(5).replace(":", "")
+                FitExportTask(
+                    rrIntervals = rrData,
+                    filenameSuffix = shortName,
+                    isGarminPrimary = (mac == snapshot.activeDfaSensorMac)
+                )
+            }
+        }
+
+        val finalTasks = if (tasks.none { it.isGarminPrimary })
+            tasks.mapIndexed { i, t -> if (i == 0) t.copy(isGarminPrimary = true) else t }
+        else tasks
+
+        val courseMapFile = publishCourseMapSummary(snapshot)
+
+        var garminResult: FitFileExporter.FitExportResult? = null
+        var exportedCount = 0
+
+        for (task in finalTasks) {
+            val fitResult = fitFileExporter.exportWorkout(
+                workoutData = snapshot.workoutData,
+                workoutName = snapshot.workoutName,
+                startTimeMs = snapshot.startTimeMs,
+                userHrRest = snapshot.userSettings.hrRest,
+                userLthr = snapshot.userSettings.lthrBpm,
+                userFtpWatts = snapshot.userSettings.ftpWatts,
+                thresholdPaceKph = snapshot.userSettings.thresholdPaceKph,
+                pauseEvents = snapshot.pauseEvents,
+                executionSteps = snapshot.executionSteps,
+                originalSteps = snapshot.originalSteps,
+                fitManufacturer = snapshot.userSettings.fitManufacturer,
+                fitProductId = snapshot.userSettings.fitProductId,
+                fitDeviceSerial = snapshot.userSettings.fitDeviceSerial,
+                fitSoftwareVersion = snapshot.userSettings.fitSoftwareVersion,
+                hrSensors = snapshot.hrSensors,
+                rrIntervals = task.rrIntervals,
+                filenameSuffix = task.filenameSuffix,
+                useStrydSpeed = state.fitUseStrydSpeed,
+                paceCoefficient = state.paceCoefficient,
+                speedCalibrationB = state.speedCalibrationB,
+                polynomialCoefficients = if (state.speedCalibrationAuto) state.getPolynomialCoefficients() else null,
+                calibrationInclineMinPercent = state.calibrationInclineMinPercent,
+                calibrationInclineMaxPercent = state.calibrationInclineMaxPercent,
+                tymewearId = snapshot.tymewearId,
+                activeDfaSensorMac = snapshot.activeDfaSensorMac,
+                garminWorkoutId = snapshot.garminWorkoutId
+            )
+            if (fitResult != null) {
+                exportedCount++
+                if (task.isGarminPrimary) garminResult = fitResult
+            }
+        }
+
+        return FitWriteResult(
+            exportedCount = exportedCount,
+            expectedCount = finalTasks.size,
+            garminResult = garminResult,
+            courseMapFile = courseMapFile
+        )
+    }
+
+    private suspend fun onFitExportConfirmed(snapshot: RunSnapshot, write: FitWriteResult) {
+        val persistedStart = runPersistenceManager.loadPersistedRun()
+            ?.recorderState?.workoutStartTimeMs
+        if (FitExportLifecycle.mayClearActiveRunPersistence(
+                exportConfirmed = true,
+                persistedStartTimeMs = persistedStart,
+                exportedStartTimeMs = snapshot.startTimeMs,
+                recordingNewRun = workoutRecorder.isRecording
+            )
+        ) {
+            runPersistenceManager.clearPersistedRun()
+            if (!workoutRecorder.isRecording) {
+                stopPersistence()
+            }
+        }
+
+        val toastResult = write.garminResult
+        withContext(Dispatchers.Main) {
+            dismissFitExportFailureDialog()
+            if (toastResult != null) {
+                val msg = if (write.exportedCount == 1)
+                    getString(R.string.fit_export_success, toastResult.displayPath)
+                else
+                    getString(R.string.fit_export_success_multi, write.exportedCount)
+                Toast.makeText(this@HUDService, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+
+        if (toastResult != null && state.garminAutoUploadEnabled) {
+            val screenshotFile = findLastScreenshot(snapshot.workoutName, snapshot.startTimeMs)
+            uploadToGarminConnect(
+                toastResult,
+                snapshot.workoutName,
+                snapshot.startTimeMs,
+                screenshotFile = screenshotFile,
+                courseMapFile = write.courseMapFile
+            )
+        }
+    }
+
+    private fun retryPendingFitExports() {
+        val pending = pendingFitExportStore.listPending()
+        if (pending.isEmpty()) return
+        Log.d(TAG, "Retrying ${pending.size} pending FIT export(s)")
+        mainHandler.post {
+            Toast.makeText(this, getString(R.string.fit_export_retrying), Toast.LENGTH_SHORT).show()
+        }
+        pending.forEach { snapshot ->
+            exportWorkoutToFit(snapshot)
+        }
+    }
+
+    private fun showFitExportFailureDialog(snapshot: RunSnapshot) {
+        if (fitExportFailureDialogView != null) return
+
+        val dialogWidthFraction = resources.getFloat(R.dimen.dialog_width_fraction)
+        val container = OverlayHelper.createDialogContainer(this)
+        container.addView(OverlayHelper.createDialogTitle(this, getString(R.string.fit_export_failed_title)))
+        container.addView(
+            OverlayHelper.createDialogMessage(
+                this,
+                getString(R.string.fit_export_failed_message, snapshot.workoutName)
+            )
+        )
+
+        val buttonsRow = OverlayHelper.createDialogButtonRow(this)
+        buttonsRow.addView(
+            OverlayHelper.createStyledButton(this, getString(R.string.btn_later)) {
+                dismissFitExportFailureDialog()
+            }
+        )
+        buttonsRow.addView(
+            OverlayHelper.createStyledButton(
+                this,
+                getString(R.string.btn_retry_export),
+                R.color.button_success
+            ) {
+                dismissFitExportFailureDialog()
+                retryPendingFitExports()
+            }
+        )
+        container.addView(buttonsRow)
+        fitExportFailureDialogView = container
+
+        val dialogWidth = OverlayHelper.calculateWidth(state.screenWidth, dialogWidthFraction)
+        val params = OverlayHelper.createOverlayParams(dialogWidth)
+        windowManager.addView(container, params)
+    }
+
+    private fun dismissFitExportFailureDialog() {
+        fitExportFailureDialogView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error removing FIT export failure dialog: ${e.message}")
+            }
+        }
+        fitExportFailureDialogView = null
     }
 
     /**
@@ -1724,7 +1825,7 @@ class HUDService : Service(),
     ) {
         // Block switching if a run has data that hasn't been exported
         val hasUnexportedData = workoutRecorder.getDataPointCount() > 0 && !workoutDataExported
-        if (hasUnexportedData || workoutRecorder.isRecording) {
+        if (hasUnexportedData || workoutRecorder.isRecording || pendingFitExportStore.hasPending()) {
             Toast.makeText(this, R.string.toast_cannot_switch_during_run, Toast.LENGTH_SHORT).show()
             return
         }
@@ -1821,7 +1922,8 @@ class HUDService : Service(),
         val engine = workoutEngineManager.getState()
         val engineActive = engine is WorkoutExecutionState.Running || engine is WorkoutExecutionState.Paused
         val runOpen = workoutRecorder.isRecording ||
-            (workoutRecorder.getDataPointCount() > 0 && !workoutDataExported)
+            (workoutRecorder.getDataPointCount() > 0 && !workoutDataExported) ||
+            pendingFitExportStore.hasPending()
         return engineActive || runOpen
     }
 
@@ -2365,9 +2467,17 @@ class HUDService : Service(),
      * Check if there's a persisted run and show resume dialog if found.
      */
     private fun checkForPersistedRun() {
+        if (pendingFitExportStore.hasPending()) {
+            retryPendingFitExports()
+        }
+
         if (!runPersistenceManager.hasPersistedRun()) return
 
         val persisted = runPersistenceManager.loadPersistedRun() ?: return
+        if (pendingFitExportStore.load(persisted.recorderState.workoutStartTimeMs) != null) {
+            Log.d(TAG, "Persisted run is a finished export still waiting to be written; skipping resume")
+            return
+        }
 
         // Check if data is not too old (24 hours handled in manager)
         mainHandler.post {
@@ -2887,12 +2997,15 @@ class HUDService : Service(),
 
         if (isSecondStop) {
             // Double-stop: export from snapshot and clean up
-            if (snapshot != null) {
-                extractAndSaveCalibrationData(snapshot)
-                exportWorkoutToFit(snapshot)
+            if (snapshot != null && !prepareFinishedRunExport(snapshot)) {
+                Log.e(TAG, "Double-stop: keeping run because FIT backup failed")
+                return
             }
-            // Reset state (data already captured in snapshot)
+            // Reset UI state. Pending FIT snapshot stays until the write is confirmed.
             resetRunState()
+            if (!pendingFitExportStore.hasPending()) {
+                runPersistenceManager.clearPersistedRun()
+            }
             workoutEngineManager.resetWorkout()
             workoutPanelManager.hidePanel()
             // Note: chartManager.clearPlannedSegments() already called by resetRunState()
@@ -4160,6 +4273,7 @@ class HUDService : Service(),
         if (workoutRecorder.getDataPointCount() > 0 && !workoutDataExported) {
             persistCurrentRunState()
         }
+        // Pending FIT snapshots stay on disk if export is still in flight or failed.
 
         // Unregister network callback
         unregisterNetworkCallback()
@@ -4182,6 +4296,7 @@ class HUDService : Service(),
         profileStartController.onCancel()
         dismissFreeRunDialog()
         dismissResumeRunDialog()
+        dismissFitExportFailureDialog()
         dismissCertificateErrorDialog()
         dismissGarminLoginOverlay(ticket = null)
         dismissAccessibilityDialog()
