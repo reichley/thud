@@ -37,6 +37,11 @@
     <dimen name="service_button_corner_radius">12dp</dimen>
     <dimen name="service_button_width">80dp</dimen>
     <dimen name="service_button_height">80dp</dimen>
+    <dimen name="service_button_camera_padding">20dp</dimen>
+    <dimen name="service_button_remote_padding">6dp</dimen>
+    <!-- Stacked Screenshot / Controller icons share one 80 dp slot. -->
+    <dimen name="service_button_compact_padding">4dp</dimen>
+    <dimen name="hud_optional_stack_gap">2dp</dimen>
     <!-- Temporary hide-all restore chip. Height matches HUD buttons so it stays hittable mid-run. -->
     <dimen name="hud_restore_handle_width">168dp</dimen>
     <dimen name="hud_restore_handle_height">80dp</dimen>
