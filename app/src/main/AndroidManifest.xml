@@ -46,6 +46,7 @@
             android:name=".ui.editor.WorkoutEditorActivityNew"
             android:exported="false"
             android:finishOnTaskLaunch="true"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.TreadmillHUD" />
 
         <activity
@@ -72,6 +73,7 @@
             android:name=".ui.remote.RemoteControlActivity"
             android:exported="false"
             android:finishOnTaskLaunch="true"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.TreadmillHUD" />
 
         <service

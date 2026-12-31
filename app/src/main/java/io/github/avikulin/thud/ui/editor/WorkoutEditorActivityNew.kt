@@ -199,9 +199,18 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
     private fun setupAdapters() {
         // Workout list adapter
         workoutListAdapter = WorkoutListAdapter(
-            onWorkoutClick = { workoutId -> viewModel.selectWorkout(workoutId) },
-            onCopyClick = { workoutId -> viewModel.duplicateWorkout(workoutId) },
-            onDeleteClick = { workoutId -> confirmDeleteWorkout(workoutId) }
+            onWorkoutClick = { workoutId ->
+                commitPendingStepEdits()
+                viewModel.selectWorkout(workoutId)
+            },
+            onCopyClick = { workoutId ->
+                commitPendingStepEdits()
+                viewModel.duplicateWorkout(workoutId)
+            },
+            onDeleteClick = { workoutId ->
+                commitPendingStepEdits()
+                confirmDeleteWorkout(workoutId)
+            }
         )
         rvWorkoutList.apply {
             layoutManager = LinearLayoutManager(this@WorkoutEditorActivityNew)
@@ -249,7 +258,10 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
 
     private fun setupListeners() {
         // Close button
-        btnClose.setOnClickListener { finish() }
+        btnClose.setOnClickListener {
+            commitPendingStepEdits()
+            finish()
+        }
 
         // Search
         etSearch.addTextChangedListener {
@@ -258,15 +270,18 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
 
         // Add workout
         btnAddWorkout.setOnClickListener {
+            commitPendingStepEdits()
             viewModel.createNewWorkout()
         }
 
         btnGarminImport.setOnClickListener {
+            commitPendingStepEdits()
             showGarminImportDialog()
         }
 
         // Run button
         btnRun.setOnClickListener {
+            commitPendingStepEdits()
             launchWorkout()
         }
 
@@ -300,8 +315,14 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
         }
 
         // Undo/Redo
-        btnUndo.setOnClickListener { viewModel.undo() }
-        btnRedo.setOnClickListener { viewModel.redo() }
+        btnUndo.setOnClickListener {
+            commitPendingStepEdits()
+            viewModel.undo()
+        }
+        btnRedo.setOnClickListener {
+            commitPendingStepEdits()
+            viewModel.redo()
+        }
     }
 
     private fun observeViewModel() {
@@ -500,6 +521,7 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
     @Suppress("DEPRECATION")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        commitPendingStepEdits()
         finish()
         super.onBackPressed()
     }
@@ -542,8 +564,16 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
     }
 
     override fun onPause() {
+        commitPendingStepEdits()
         super.onPause()
         HUDService.notifyActivityBackground(this)
+    }
+
+    private fun commitPendingStepEdits() {
+        if (::stepAdapter.isInitialized) {
+            currentFocus?.clearFocus()
+            stepAdapter.commitPendingEdits()
+        }
     }
 
     override fun onDestroy() {
