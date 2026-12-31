@@ -181,6 +181,7 @@ class SettingsManager(
         const val PREF_CHART_ZOOM_TIMEFRAME_MINUTES = "chart_zoom_timeframe_minutes"
         const val PREF_HUD_SHOW_CONTROLLER_BUTTON = "hud_show_controller_button"
         const val PREF_HUD_SHOW_SCREENSHOT_BUTTON = "hud_show_screenshot_button"
+        const val PREF_HUD_MINIMIZE_TIMEOUT_SECONDS = "hud_minimize_timeout_seconds"
 
         // Remote control settings
         const val PREF_REMOTE_BINDINGS = "remote_bindings"
@@ -227,6 +228,7 @@ class SettingsManager(
         // Optional HUD buttons default off so they stay hidden until enabled.
         const val DEFAULT_HUD_SHOW_CONTROLLER_BUTTON = false
         const val DEFAULT_HUD_SHOW_SCREENSHOT_BUTTON = false
+        const val DEFAULT_HUD_MINIMIZE_TIMEOUT_SECONDS = HudMinimizeTimeout.DEFAULT_SECONDS
 
         // DFA alpha1 defaults (matching DfaAlpha1Calculator constructor defaults)
         const val DEFAULT_DFA_WINDOW_DURATION_SEC = 120
@@ -435,6 +437,7 @@ class SettingsManager(
     private var fieldZoomTimeframe: BoundNumberField? = null
     private var checkHudShowControllerButton: CheckBox? = null
     private var checkHudShowScreenshotButton: CheckBox? = null
+    private var editHudMinimizeTimeout: EditText? = null
 
     // FTMS tab fields
     private var checkFtmsBleRead: CheckBox? = null
@@ -558,6 +561,9 @@ class SettingsManager(
         state.hudShowScreenshotButton = prefs.getBoolean(
             PREF_HUD_SHOW_SCREENSHOT_BUTTON,
             DEFAULT_HUD_SHOW_SCREENSHOT_BUTTON
+        )
+        state.hudMinimizeTimeoutSeconds = HudMinimizeTimeout.clamp(
+            prefs.getInt(PREF_HUD_MINIMIZE_TIMEOUT_SECONDS, DEFAULT_HUD_MINIMIZE_TIMEOUT_SECONDS)
         )
 
         // FTMS Server settings (all disabled by default)
@@ -3292,6 +3298,28 @@ class SettingsManager(
                 fieldZoomTimeframe!!.container
             ))
 
+            val timeoutInput = createProfileInput(
+                inputType = InputType.TYPE_CLASS_NUMBER,
+                imeAction = EditorInfo.IME_ACTION_DONE,
+                suffixText = service.getString(R.string.settings_hud_minimize_timeout_suffix)
+            ) { field -> commitHudMinimizeTimeout(field) }
+            editHudMinimizeTimeout = timeoutInput.edit
+            timeoutInput.edit.setText(state.hudMinimizeTimeoutSeconds.toString())
+            addView(createSettingsRow(
+                service.getString(R.string.settings_hud_minimize_timeout),
+                timeoutInput.view
+            ))
+            addView(TextView(service).apply {
+                text = service.getString(R.string.settings_hud_minimize_timeout_hint)
+                setTextColor(ContextCompat.getColor(service, R.color.text_label))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = rowSpacing / 2
+                }
+            })
+
             val hudButtonsHeader = TextView(service).apply {
                 text = service.getString(R.string.settings_hud_buttons_subtitle)
                 setTextColor(textColor)
@@ -3336,6 +3364,20 @@ class SettingsManager(
             }
             addView(checkHudShowScreenshotButton)
         }
+    }
+
+    private fun commitHudMinimizeTimeout(field: EditText) {
+        val parsed = HudMinimizeTimeout.parse(field.text.toString())
+        if (parsed == null) {
+            field.setText(state.hudMinimizeTimeoutSeconds.toString())
+            Toast.makeText(
+                service,
+                R.string.toast_hud_minimize_timeout_invalid,
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        field.setText(parsed.toString())
     }
 
     private fun previewHudOptionalButtons() {
@@ -3713,6 +3755,19 @@ class SettingsManager(
             checkHudShowControllerButton?.isChecked ?: state.hudShowControllerButton
         state.hudShowScreenshotButton =
             checkHudShowScreenshotButton?.isChecked ?: state.hudShowScreenshotButton
+        editHudMinimizeTimeout?.let { field ->
+            val parsed = HudMinimizeTimeout.parse(field.text.toString())
+            if (parsed != null) {
+                state.hudMinimizeTimeoutSeconds = parsed
+            } else {
+                field.setText(state.hudMinimizeTimeoutSeconds.toString())
+                Toast.makeText(
+                    service,
+                    R.string.toast_hud_minimize_timeout_invalid,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
 
         // Save FTMS settings from checkboxes and text fields
         state.ftmsBleReadEnabled = checkFtmsBleRead?.isChecked ?: false
@@ -3817,6 +3872,7 @@ class SettingsManager(
             putInt(PREF_CHART_ZOOM_TIMEFRAME_MINUTES, state.chartZoomTimeframeMinutes)
             putBoolean(PREF_HUD_SHOW_CONTROLLER_BUTTON, state.hudShowControllerButton)
             putBoolean(PREF_HUD_SHOW_SCREENSHOT_BUTTON, state.hudShowScreenshotButton)
+            putInt(PREF_HUD_MINIMIZE_TIMEOUT_SECONDS, state.hudMinimizeTimeoutSeconds)
 
             // FTMS Server settings
             putBoolean(PREF_FTMS_BLE_READ_ENABLED, state.ftmsBleReadEnabled)
@@ -3958,6 +4014,7 @@ class SettingsManager(
         checkHudShowScreenshotButton = null
         boundFields.clear()
         overlayDropdowns.clear()
+        editHudMinimizeTimeout = null
 
         // Clean up FTMS tab controls
         checkFtmsBleRead = null

@@ -54,6 +54,7 @@ class HUDDisplayManager(
         fun onRemoteClicked()
         fun onUserClicked()
         fun onSettingsClicked()
+        fun onMinimizeClicked()
         fun onCloseClicked()
         fun onFanUpClicked()
         fun onFanDownClicked()
@@ -104,6 +105,7 @@ class HUDDisplayManager(
     private var btnUser: View? = null
     private var btnUserName: TextView? = null
     private var btnSettings: View? = null
+    private var btnMinimize: View? = null
     private var btnClose: View? = null
 
     // Callback for calculated values (distance, elevation)
@@ -236,6 +238,7 @@ class HUDDisplayManager(
             btnUser = topView?.findViewById(R.id.btnUser)
             btnUserName = topView?.findViewById(R.id.btnUserName)
             btnSettings = topView?.findViewById(R.id.btnSettings)
+            btnMinimize = topView?.findViewById(R.id.btnMinimize)
             btnClose = topView?.findViewById(R.id.btnClose)
 
             // Cache colors to avoid repeated ContextCompat.getColor lookups in update methods
@@ -282,6 +285,7 @@ class HUDDisplayManager(
             btnRemote?.setOnClickListener { listener?.onRemoteClicked() }
             btnUser?.setOnClickListener { listener?.onUserClicked() }
             btnSettings?.setOnClickListener { listener?.onSettingsClicked() }
+            btnMinimize?.setOnClickListener { listener?.onMinimizeClicked() }
             btnClose?.setOnClickListener { listener?.onCloseClicked() }
 
             applyOptionalHudButtonVisibilityNow(
@@ -355,6 +359,7 @@ class HUDDisplayManager(
             btnUser = null
             btnUserName = null
             btnSettings = null
+            btnMinimize = null
             btnClose = null
 
             Log.d(TAG, "HUD hidden")
@@ -830,22 +835,6 @@ class HUDDisplayManager(
             setButtonStyle(button, R.drawable.service_button_toggle_on, colorToggleOnTint)
         } else {
             setButtonStyle(button, R.drawable.service_button_border, colorToggleOffTint)
-        }
-    }
-
-    /**
-     * Keep the screen on while the belt is running. Prevents BLE sensor drops from screen timeout.
-     */
-    fun setKeepScreenOn(keepOn: Boolean) {
-        val view = topView ?: return
-        mainHandler.post {
-            val params = view.layoutParams as WindowManager.LayoutParams
-            if (keepOn) {
-                params.flags = params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            } else {
-                params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
-            }
-            try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
         }
     }
 
