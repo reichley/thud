@@ -54,6 +54,7 @@ class HUDDisplayManager(
         fun onRemoteClicked()
         fun onUserClicked()
         fun onSettingsClicked()
+        fun onMinimizeClicked()
         fun onCloseClicked()
         fun onFanUpClicked()
         fun onFanDownClicked()
@@ -104,6 +105,7 @@ class HUDDisplayManager(
     private var btnUser: View? = null
     private var btnUserName: TextView? = null
     private var btnSettings: View? = null
+    private var btnMinimize: View? = null
     private var btnClose: View? = null
 
     // Callback for calculated values (distance, elevation)
@@ -236,6 +238,7 @@ class HUDDisplayManager(
             btnUser = topView?.findViewById(R.id.btnUser)
             btnUserName = topView?.findViewById(R.id.btnUserName)
             btnSettings = topView?.findViewById(R.id.btnSettings)
+            btnMinimize = topView?.findViewById(R.id.btnMinimize)
             btnClose = topView?.findViewById(R.id.btnClose)
 
             // Cache colors to avoid repeated ContextCompat.getColor lookups in update methods
@@ -282,6 +285,7 @@ class HUDDisplayManager(
             btnRemote?.setOnClickListener { listener?.onRemoteClicked() }
             btnUser?.setOnClickListener { listener?.onUserClicked() }
             btnSettings?.setOnClickListener { listener?.onSettingsClicked() }
+            btnMinimize?.setOnClickListener { listener?.onMinimizeClicked() }
             btnClose?.setOnClickListener { listener?.onCloseClicked() }
 
             applyOptionalHudButtonVisibilityNow(
@@ -355,6 +359,7 @@ class HUDDisplayManager(
             btnUser = null
             btnUserName = null
             btnSettings = null
+            btnMinimize = null
             btnClose = null
 
             Log.d(TAG, "HUD hidden")

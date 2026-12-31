@@ -42,6 +42,10 @@
     <string name="settings_hud_buttons_subtitle">HUD buttons</string>
     <string name="settings_hud_show_controller_button">Show Controller button</string>
     <string name="settings_hud_show_screenshot_button">Show Screenshot button</string>
+    <string name="settings_hud_minimize_timeout">Hide-all timeout</string>
+    <string name="settings_hud_minimize_timeout_suffix">s</string>
+    <string name="settings_hud_minimize_timeout_hint">3–15 seconds. tHUD hides, then comes back on its own.</string>
+    <string name="toast_hud_minimize_timeout_invalid">Hide-all timeout must be 3 to 15 seconds</string>
 
     <!-- FIT Export Tab -->
     <string name="fit_export_description">Configure device identity. IMPORTANT: Serial must differ from your Garmin watch for Training Load sync. Manufacturer 1=Garmin (Strava), 89=Tacx (Stryd).</string>
@@ -127,6 +131,9 @@
     <string name="screenshot_permission_denied">Screen capture permission denied</string>
     <string name="btn_settings">&#9881;</string>
     <string name="btn_close">X</string>
+    <string name="btn_minimize_content_description">Hide tHUD</string>
+    <string name="btn_restore_hud">Show tHUD</string>
+    <string name="btn_restore_hud_content_description">Show tHUD overlays</string>
 
     <!-- Popup Buttons -->
     <string name="pace_button_format">%1$s\n%2$s</string>

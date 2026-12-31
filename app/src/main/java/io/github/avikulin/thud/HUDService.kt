@@ -40,6 +40,8 @@ import io.github.avikulin.thud.service.CourseMapSummaryDialogManager
 import io.github.avikulin.thud.service.CourseModeManager
 import io.github.avikulin.thud.service.CoursePickerDialogManager
 import io.github.avikulin.thud.service.HUDDisplayManager
+import io.github.avikulin.thud.service.HudMinimizeController
+import io.github.avikulin.thud.service.HudRestoreHandleManager
 import io.github.avikulin.thud.service.HrSensorManager
 import io.github.avikulin.thud.service.OverlayHelper
 import io.github.avikulin.thud.service.BeltPhase
@@ -241,6 +243,8 @@ class HUDService : Service(),
     private lateinit var telemetryManager: TelemetryManager
     private lateinit var settingsManager: SettingsManager
     private lateinit var hudDisplayManager: HUDDisplayManager
+    private lateinit var hudRestoreHandleManager: HudRestoreHandleManager
+    private lateinit var hudMinimizeController: HudMinimizeController
     private lateinit var chartManager: ChartManager
     private lateinit var courseModeManager: CourseModeManager
     private lateinit var coursePickerDialogManager: CoursePickerDialogManager
@@ -440,6 +444,17 @@ class HUDService : Service(),
         hudDisplayManager.getCalculatedDistance = { workoutRecorder.calculatedDistanceKm }
         hudDisplayManager.getCalculatedElevation = { workoutRecorder.calculatedElevationGainM }
         hudDisplayManager.getWorkoutElapsedSeconds = { workoutRecorder.workoutElapsedSeconds }
+
+        hudRestoreHandleManager = HudRestoreHandleManager(this, windowManager)
+        hudRestoreHandleManager.onRestoreClicked = { restoreFromMinimize() }
+        hudMinimizeController = HudMinimizeController(
+            scheduler = { delayMs, action ->
+                val runnable = Runnable { action() }
+                mainHandler.postDelayed(runnable, delayMs)
+                HudMinimizeController.Cancellable { mainHandler.removeCallbacks(runnable) }
+            },
+            onTimeout = { restoreFromMinimize() }
+        )
 
         chartManager = ChartManager(this, windowManager, state, workoutRecorder)
 
@@ -699,11 +714,17 @@ class HUDService : Service(),
             }
             ACTION_HIDE_HUD -> {
                 Log.d(TAG, "Hiding HUD")
+                clearMinimizeSession()
                 hideHud()
             }
             ACTION_TOGGLE_HUD -> {
                 Log.d(TAG, "Toggling HUD")
-                if (state.isHudVisible.get()) hideHud() else showHud()
+                if (state.isHudVisible.get()) {
+                    clearMinimizeSession()
+                    hideHud()
+                } else {
+                    showHud()
+                }
             }
             ACTION_STOP_SERVICE -> {
                 Log.d(TAG, "Stopping service")
@@ -1497,6 +1518,8 @@ class HUDService : Service(),
     // ==================== HUD Visibility ====================
 
     private fun showHud() {
+        // Showing the HUD ends any temporary hide-all session.
+        clearMinimizeSession()
         hudDisplayManager.showHud()
         // Restore subtitles in case sensors connected before the HUD was inflated
         hudDisplayManager.updateHrSubtitle(activeHrSubtitleLabel())
@@ -1534,6 +1557,12 @@ class HUDService : Service(),
         strydManager.removeDialog()
         strydManager.removeMetricSelector()
         bluetoothSensorDialogManager.removeDialog()
+        dismissAccessibilityDialog()
+        dismissFreeRunDialog()
+        dismissResumeRunDialog()
+        if (garminLoginOverlayView != null) {
+            dismissGarminLoginOverlay(ticket = null)
+        }
 
         // Hide all visual panels - do NOT stop recording
         // The run continues in the background regardless of HUD visibility
@@ -1542,6 +1571,40 @@ class HUDService : Service(),
 
         hudDisplayManager.hideHud()
         updateNotification()
+    }
+
+    /**
+     * Temporarily hide every tHUD overlay so another app can use the screen.
+     * Recording, sensors, GlassOS, and workout execution keep running.
+     */
+    private fun minimizeHud() {
+        if (!state.isHudVisible.get()) return
+        settingsManager.savePanelVisibility(chartManager.isVisible, workoutPanelManager.isVisible)
+        hideHud()
+        hudMinimizeController.start(state.hudMinimizeTimeoutSeconds)
+        if (!editorPanelStateSaved) {
+            hudRestoreHandleManager.show()
+        }
+        Log.d(TAG, "HUD minimized for ${state.hudMinimizeTimeoutSeconds}s")
+    }
+
+    private fun restoreFromMinimize() {
+        clearMinimizeSession()
+        if (pendingPinChallenge || startupPinBlocking) return
+        if (editorPanelStateSaved) {
+            savedHudVisible = true
+            return
+        }
+        showHud()
+    }
+
+    private fun clearMinimizeSession() {
+        if (::hudMinimizeController.isInitialized) {
+            hudMinimizeController.cancel()
+        }
+        if (::hudRestoreHandleManager.isInitialized) {
+            hudRestoreHandleManager.hide()
+        }
     }
 
     private fun openWorkoutLibrary() {
@@ -1690,6 +1753,10 @@ class HUDService : Service(),
 
     private fun onActivityForeground() {
         savePanelState()
+        if (hudMinimizeController.isMinimized) {
+            savedHudVisible = true
+            hudRestoreHandleManager.hide()
+        }
         if (editorPanelStateSaved) {
             Log.d(TAG, "Editor foreground - saved state: hud=$savedHudVisible, chart=$savedChartVisible, panel=$savedWorkoutPanelVisible")
         }
@@ -1698,6 +1765,9 @@ class HUDService : Service(),
 
     private fun onActivityBackground() {
         restorePanelState()
+        if (hudMinimizeController.isMinimized && !state.isHudVisible.get()) {
+            hudRestoreHandleManager.show()
+        }
         // Reload remote config in case user changed bindings in RemoteControlActivity
         remoteControlManager.loadConfig()
         remoteControlManager.pushBindingsToBridge()
@@ -3276,12 +3346,17 @@ class HUDService : Service(),
         settingsManager.showDialog()
     }
 
+    override fun onMinimizeClicked() {
+        minimizeHud()
+    }
+
     override fun onCloseClicked() {
         // Save panel visibility state before hiding
         settingsManager.savePanelVisibility(chartManager.isVisible, workoutPanelManager.isVisible)
         // Hide all panels and HUD
         chartManager.hideChart()
         workoutPanelManager.hidePanel()
+        clearMinimizeSession()
         hideHud()
     }
 
@@ -4200,6 +4275,10 @@ class HUDService : Service(),
         strydManager.cleanup()
         tymewearManager.cleanup()
         bluetoothSensorDialogManager.removeDialog()
+        clearMinimizeSession()
+        if (::hudRestoreHandleManager.isInitialized) {
+            hudRestoreHandleManager.cleanup()
+        }
         hudDisplayManager.cleanup()
         stopDirConServer()
         stopBleFtmsServer()

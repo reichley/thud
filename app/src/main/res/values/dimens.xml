@@ -37,6 +37,11 @@
     <dimen name="service_button_corner_radius">12dp</dimen>
     <dimen name="service_button_width">80dp</dimen>
     <dimen name="service_button_height">80dp</dimen>
+    <!-- Temporary hide-all restore chip. Height matches HUD buttons so it stays hittable mid-run. -->
+    <dimen name="hud_restore_handle_width">168dp</dimen>
+    <dimen name="hud_restore_handle_height">80dp</dimen>
+    <dimen name="hud_restore_handle_text_size">22sp</dimen>
+    <dimen name="hud_restore_handle_corner_radius">16dp</dimen>
 
     <!-- Popup text sizes -->
     <dimen name="text_popup_button">30sp</dimen>
