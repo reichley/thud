@@ -60,6 +60,7 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 
     lint {
@@ -82,6 +83,7 @@ dependencies {
     // Real org.json on the JVM so Garmin workout JSON unit tests parse payloads
     testImplementation("org.json:json:20240303")
     testImplementation("org.xerial:sqlite-jdbc:3.45.1.0")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 

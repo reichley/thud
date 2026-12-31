@@ -12,6 +12,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.util.FanLevel
@@ -101,6 +102,7 @@ class HUDDisplayManager(
     private var btnWorkouts: View? = null
     private var btnChart: ImageView? = null
     private var btnCamera: ImageView? = null
+    private var optionalHudButtons: LinearLayout? = null
     private var btnBluetooth: View? = null
     private var btnRemote: ImageView? = null
     private var btnUser: View? = null
@@ -236,6 +238,7 @@ class HUDDisplayManager(
             btnWorkouts = topView?.findViewById(R.id.btnWorkouts)
             btnChart = topView?.findViewById(R.id.btnChart)
             btnCamera = topView?.findViewById(R.id.btnCamera)
+            optionalHudButtons = topView?.findViewById(R.id.optionalHudButtons)
             btnBluetooth = topView?.findViewById(R.id.btnBluetooth)
             btnRemote = topView?.findViewById(R.id.btnRemote)
             btnUser = topView?.findViewById(R.id.btnUser)
@@ -358,6 +361,7 @@ class HUDDisplayManager(
             btnWorkouts = null
             btnChart = null
             btnCamera = null
+            optionalHudButtons = null
             btnBluetooth = null
             btnRemote = null
             btnUser = null
@@ -795,8 +799,17 @@ class HUDDisplayManager(
         showScreenshot: Boolean,
         showController: Boolean
     ) {
-        btnCamera?.visibility = HudOptionalButtons.visibility(showScreenshot)
-        btnRemote?.visibility = HudOptionalButtons.visibility(showController)
+        val group = optionalHudButtons ?: return
+        val camera = btnCamera ?: return
+        val remote = btnRemote ?: return
+        HudOptionalButtons.apply(
+            service,
+            group,
+            camera,
+            remote,
+            showScreenshot,
+            showController
+        )
     }
 
     /**

@@ -13,56 +13,56 @@
         android:layout_weight="1"
         android:orientation="horizontal">
 
-        <!-- Pace Box (touchable) -->
+        <!-- Climb and TSS take the former left-edge Pace / Incline slots. -->
         <LinearLayout
-            android:id="@+id/paceBox"
-            style="@style/HudBox.Interactive"
+            style="@style/HudBox.Data"
             android:layout_marginEnd="@dimen/hud_tile_gap">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/label_pace"
-                style="@style/HudText.Label" />
+                android:text="@string/label_climb"
+                style="@style/HudText.Label.Dim" />
 
             <TextView
-                android:id="@+id/tvPace"
+                android:id="@+id/tvClimb"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/default_pace"
+                android:text="@string/default_climb"
                 style="@style/HudText.Value" />
 
             <TextView
-                android:id="@+id/tvRawSpeed"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/default_raw_speed"
+                android:visibility="invisible"
+                android:text="@string/unit_km"
                 style="@style/HudText.Unit" />
         </LinearLayout>
 
-        <!-- Incline Box (touchable) -->
+        <!-- TSS Box -->
         <LinearLayout
-            android:id="@+id/inclineBox"
-            style="@style/HudBox.Interactive"
+            android:id="@+id/tssBox"
+            style="@style/HudBox.Data"
             android:layout_marginEnd="@dimen/hud_tile_gap">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/label_incline"
-                style="@style/HudText.Label" />
+                android:text="@string/label_tss"
+                style="@style/HudText.Label.Dim" />
 
             <TextView
-                android:id="@+id/tvIncline"
+                android:id="@+id/tvTrainingMetrics"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/default_incline"
+                android:text="@string/default_tss"
                 style="@style/HudText.Value" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/unit_grade"
+                android:visibility="invisible"
+                android:text="@string/unit_km"
                 style="@style/HudText.Unit" />
         </LinearLayout>
 
@@ -234,56 +234,56 @@
                 style="@style/HudText.Unit" />
         </LinearLayout>
 
-        <!-- Meters Climbed Box -->
+        <!-- Pace and Incline take the former Climb / TSS slots, next to volume. -->
         <LinearLayout
-            style="@style/HudBox.Data"
+            android:id="@+id/paceBox"
+            style="@style/HudBox.Interactive"
             android:layout_marginEnd="@dimen/hud_tile_gap">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/label_climb"
-                style="@style/HudText.Label.Dim" />
+                android:text="@string/label_pace"
+                style="@style/HudText.Label" />
 
             <TextView
-                android:id="@+id/tvClimb"
+                android:id="@+id/tvPace"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/default_climb"
+                android:text="@string/default_pace"
                 style="@style/HudText.Value" />
 
             <TextView
+                android:id="@+id/tvRawSpeed"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:visibility="invisible"
-                android:text="@string/unit_km"
+                android:text="@string/default_raw_speed"
                 style="@style/HudText.Unit" />
         </LinearLayout>
 
-        <!-- TSS Box -->
+        <!-- Incline Box (touchable) -->
         <LinearLayout
-            android:id="@+id/tssBox"
-            style="@style/HudBox.Data"
+            android:id="@+id/inclineBox"
+            style="@style/HudBox.Interactive"
             android:layout_marginEnd="@dimen/hud_tile_gap">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/label_tss"
-                style="@style/HudText.Label.Dim" />
+                android:text="@string/label_incline"
+                style="@style/HudText.Label" />
 
             <TextView
-                android:id="@+id/tvTrainingMetrics"
+                android:id="@+id/tvIncline"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/default_tss"
+                android:text="@string/default_incline"
                 style="@style/HudText.Value" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:visibility="invisible"
-                android:text="@string/unit_km"
+                android:text="@string/unit_grade"
                 style="@style/HudText.Unit" />
         </LinearLayout>
 
@@ -368,19 +368,43 @@
                 android:focusable="true"
                 android:contentDescription="@string/btn_chart" />
 
-            <ImageView
-                android:id="@+id/btnCamera"
-                android:layout_width="@dimen/service_button_width"
+            <!-- Screenshot and Controller share this slot. One stays 80 dp;
+                 both stack at half height so metric tiles keep their width. -->
+            <LinearLayout
+                android:id="@+id/optionalHudButtons"
+                android:layout_width="wrap_content"
                 android:layout_height="@dimen/service_button_height"
-                android:src="@drawable/ic_camera"
-                android:scaleType="centerInside"
-                android:padding="20dp"
                 android:layout_marginStart="@dimen/hud_tile_gap"
-                android:background="@drawable/service_button_border"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone"
-                android:contentDescription="@string/btn_camera" />
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/btnCamera"
+                    android:layout_width="@dimen/service_button_width"
+                    android:layout_height="@dimen/service_button_height"
+                    android:src="@drawable/ic_camera"
+                    android:scaleType="centerInside"
+                    android:padding="@dimen/service_button_camera_padding"
+                    android:background="@drawable/service_button_border"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:visibility="gone"
+                    android:contentDescription="@string/btn_camera" />
+
+                <ImageView
+                    android:id="@+id/btnRemote"
+                    android:layout_width="@dimen/service_button_width"
+                    android:layout_height="@dimen/service_button_height"
+                    android:src="@drawable/ic_remote"
+                    android:scaleType="centerInside"
+                    android:padding="@dimen/service_button_remote_padding"
+                    android:background="@drawable/service_button_border"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:visibility="gone"
+                    android:contentDescription="@string/btn_remote" />
+            </LinearLayout>
 
             <ImageView
                 android:id="@+id/btnBluetooth"
@@ -394,20 +418,6 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:contentDescription="@string/bt_dialog_title" />
-
-            <ImageView
-                android:id="@+id/btnRemote"
-                android:layout_width="@dimen/service_button_width"
-                android:layout_height="@dimen/service_button_height"
-                android:src="@drawable/ic_remote"
-                android:scaleType="centerInside"
-                android:padding="6dp"
-                android:layout_marginStart="@dimen/hud_tile_gap"
-                android:background="@drawable/service_button_border"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone"
-                android:contentDescription="@string/btn_remote" />
 
             <LinearLayout
                 android:id="@+id/btnUser"
