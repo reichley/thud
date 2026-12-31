@@ -37,6 +37,7 @@ import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -191,6 +192,7 @@ class GlassOsClient(
     // Blocking stubs for one-off calls
     private var speedBlockingStub: SpeedServiceGrpc.SpeedServiceBlockingStub? = null
     private var inclineBlockingStub: InclineServiceGrpc.InclineServiceBlockingStub? = null
+    private var elapsedTimeBlockingStub: ElapsedTimeServiceGrpc.ElapsedTimeServiceBlockingStub? = null
     private var workoutBlockingStub: WorkoutServiceGrpc.WorkoutServiceBlockingStub? = null
     private var consoleBlockingStub: ConsoleServiceGrpc.ConsoleServiceBlockingStub? = null
     private var programmedWorkoutStub: ProgrammedWorkoutSessionServiceGrpc.ProgrammedWorkoutSessionServiceBlockingStub? = null
@@ -238,6 +240,10 @@ class GlassOsClient(
          */
         fun onManualStartRequested(workoutState: WorkoutState) {}
         fun onFanStateUpdate(level: Int) {}
+        /** Any telemetry sample, including unchanged values used as a heartbeat. */
+        fun onTelemetryHeartbeat() {}
+        /** Speed, incline, elapsed time, workout state, or manual-start stream ended. */
+        fun onCriticalStreamEnded(stream: String, error: String?) {}
     }
 
     private var listener: TelemetryListener? = null
@@ -247,6 +253,8 @@ class GlassOsClient(
     private var lastInclinePercent: Double = Double.NaN
     private var lastElapsedSeconds: Int = -1
     private var lastWorkoutState: WorkoutState = WorkoutState.WORKOUT_STATE_UNKNOWN
+    private val closing = AtomicBoolean(false)
+    private val criticalStreamsHealthy = AtomicBoolean(true)
 
     fun setListener(listener: TelemetryListener) {
         this.listener = listener
@@ -272,6 +280,10 @@ class GlassOsClient(
                 .build()
 
             // Create async stubs for streaming
+            closing.set(false)
+            criticalStreamsHealthy.set(true)
+            resetTelemetryCaches()
+
             speedStub = SpeedServiceGrpc.newStub(channel)
             inclineStub = InclineServiceGrpc.newStub(channel)
             elapsedTimeStub = ElapsedTimeServiceGrpc.newStub(channel)
@@ -280,6 +292,7 @@ class GlassOsClient(
             // Create blocking stubs for control commands
             speedBlockingStub = SpeedServiceGrpc.newBlockingStub(channel)
             inclineBlockingStub = InclineServiceGrpc.newBlockingStub(channel)
+            elapsedTimeBlockingStub = ElapsedTimeServiceGrpc.newBlockingStub(channel)
             workoutBlockingStub = WorkoutServiceGrpc.newBlockingStub(channel)
             consoleBlockingStub = ConsoleServiceGrpc.newBlockingStub(channel)
             programmedWorkoutStub = ProgrammedWorkoutSessionServiceGrpc.newBlockingStub(channel)
@@ -320,6 +333,8 @@ class GlassOsClient(
     }
 
     fun disconnect() {
+        closing.set(true)
+        criticalStreamsHealthy.set(false)
         try {
             channel?.shutdown()?.awaitTermination(5, TimeUnit.SECONDS)
             channel = null
@@ -330,97 +345,57 @@ class GlassOsClient(
         }
     }
 
-    fun isConnected(): Boolean = channel?.isShutdown == false
+    fun isConnected(): Boolean {
+        val current = channel ?: return false
+        return !current.isShutdown && !current.isTerminated && criticalStreamsHealthy.get()
+    }
 
     // ==================== Telemetry Subscriptions ====================
 
     fun subscribeToSpeed() {
         val empty = Empty.getDefaultInstance()
-        speedStub?.speedSubscription(empty, object : StreamObserver<SpeedMetric> {
-            override fun onNext(value: SpeedMetric) {
-                if (value.lastKph != lastSpeedKph) {
-                    lastSpeedKph = value.lastKph
-                    Log.d(TAG, "Speed update: ${value.lastKph} KPH")
-                    listener?.onSpeedUpdate(value.lastKph)
-                }
-            }
-
-            override fun onError(t: Throwable) {
-                Log.e(TAG, "Speed subscription error: ${t.message}")
-                listener?.onError("Speed: ${t.message}")
-            }
-
-            override fun onCompleted() {
-                Log.d(TAG, "Speed subscription completed")
+        speedStub?.speedSubscription(empty, criticalObserver("Speed") { value: SpeedMetric ->
+            if (value.lastKph != lastSpeedKph) {
+                lastSpeedKph = value.lastKph
+                Log.d(TAG, "Speed update: ${value.lastKph} KPH")
+                listener?.onSpeedUpdate(value.lastKph)
             }
         })
     }
 
     fun subscribeToIncline() {
         val empty = Empty.getDefaultInstance()
-        inclineStub?.inclineSubscription(empty, object : StreamObserver<InclineMetric> {
-            override fun onNext(value: InclineMetric) {
-                if (value.lastInclinePercent != lastInclinePercent) {
-                    lastInclinePercent = value.lastInclinePercent
-                    Log.d(TAG, "Incline update: ${value.lastInclinePercent}%")
-                    listener?.onInclineUpdate(value.lastInclinePercent)
-                }
-            }
-
-            override fun onError(t: Throwable) {
-                Log.e(TAG, "Incline subscription error: ${t.message}")
-                listener?.onError("Incline: ${t.message}")
-            }
-
-            override fun onCompleted() {
-                Log.d(TAG, "Incline subscription completed")
+        inclineStub?.inclineSubscription(empty, criticalObserver("Incline") { value: InclineMetric ->
+            if (value.lastInclinePercent != lastInclinePercent) {
+                lastInclinePercent = value.lastInclinePercent
+                Log.d(TAG, "Incline update: ${value.lastInclinePercent}%")
+                listener?.onInclineUpdate(value.lastInclinePercent)
             }
         })
     }
 
     fun subscribeToElapsedTime() {
         val empty = Empty.getDefaultInstance()
-        elapsedTimeStub?.elapsedTimeSubscription(empty, object : StreamObserver<ElapsedTimeMetric> {
-            override fun onNext(value: ElapsedTimeMetric) {
-                if (value.elapsedSeconds != lastElapsedSeconds) {
-                    lastElapsedSeconds = value.elapsedSeconds
-                    Log.d(TAG, "Elapsed time update: ${value.elapsedSeconds}s")
-                    listener?.onElapsedTimeUpdate(value.elapsedSeconds)
-                }
-            }
-
-            override fun onError(t: Throwable) {
-                Log.e(TAG, "Elapsed time subscription error: ${t.message}")
-                listener?.onError("ElapsedTime: ${t.message}")
-            }
-
-            override fun onCompleted() {
-                Log.d(TAG, "Elapsed time subscription completed")
+        elapsedTimeStub?.elapsedTimeSubscription(empty, criticalObserver("ElapsedTime") { value: ElapsedTimeMetric ->
+            if (value.elapsedSeconds != lastElapsedSeconds) {
+                lastElapsedSeconds = value.elapsedSeconds
+                Log.d(TAG, "Elapsed time update: ${value.elapsedSeconds}s")
+                listener?.onElapsedTimeUpdate(value.elapsedSeconds)
             }
         })
     }
 
     fun subscribeToWorkoutState() {
         val empty = Empty.getDefaultInstance()
-        workoutStub?.workoutStateChanged(empty, object : StreamObserver<WorkoutStateMessage> {
-            override fun onNext(value: WorkoutStateMessage) {
-                val newState = value.workoutState
-                // Allow IDLE state through even if duplicate (handles Stop pressed while stopped)
-                val isStopWhileStopped = newState == WorkoutState.WORKOUT_STATE_IDLE &&
-                        lastWorkoutState == WorkoutState.WORKOUT_STATE_IDLE
-                if (newState != lastWorkoutState || isStopWhileStopped) {
-                    lastWorkoutState = newState
-                    Log.d(TAG, "Workout state changed: $newState${if (isStopWhileStopped) " (stop while stopped)" else ""}")
-                    listener?.onWorkoutStateChanged(newState)
-                }
-            }
-
-            override fun onError(t: Throwable) {
-                Log.e(TAG, "Workout state subscription error: ${t.message}")
-            }
-
-            override fun onCompleted() {
-                Log.d(TAG, "Workout state subscription completed")
+        workoutStub?.workoutStateChanged(empty, criticalObserver("WorkoutState") { value: WorkoutStateMessage ->
+            val newState = value.workoutState
+            // Allow IDLE state through even if duplicate (handles Stop pressed while stopped)
+            val isStopWhileStopped = newState == WorkoutState.WORKOUT_STATE_IDLE &&
+                    lastWorkoutState == WorkoutState.WORKOUT_STATE_IDLE
+            if (newState != lastWorkoutState || isStopWhileStopped) {
+                lastWorkoutState = newState
+                Log.d(TAG, "Workout state changed: $newState${if (isStopWhileStopped) " (stop while stopped)" else ""}")
+                listener?.onWorkoutStateChanged(newState)
             }
         })
     }
@@ -432,32 +407,23 @@ class GlassOsClient(
      */
     fun subscribeToManualStart() {
         val empty = Empty.getDefaultInstance()
-        programmedWorkoutAsyncStub?.manualStartRequestedSubscription(empty, object : StreamObserver<BooleanResponse> {
-            override fun onNext(value: BooleanResponse) {
-                if (value.value) {
-                    Log.d(TAG, "Manual start requested (physical Start button pressed)")
-                    val currentState = try {
-                        workoutBlockingStub?.getWorkoutState(empty)?.workoutState
-                            ?: WorkoutState.WORKOUT_STATE_UNKNOWN
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Manual start: state read failed: ${e.message}")
-                        WorkoutState.WORKOUT_STATE_UNKNOWN
-                    }
-                    listener?.onManualStartRequested(currentState)
+        programmedWorkoutAsyncStub?.manualStartRequestedSubscription(empty, criticalObserver("ManualStart") { value: BooleanResponse ->
+            if (value.value) {
+                Log.d(TAG, "Manual start requested (physical Start button pressed)")
+                val currentState = try {
+                    workoutBlockingStub?.getWorkoutState(empty)?.workoutState
+                        ?: WorkoutState.WORKOUT_STATE_UNKNOWN
+                } catch (e: Exception) {
+                    Log.e(TAG, "Manual start: state read failed: ${e.message}")
+                    WorkoutState.WORKOUT_STATE_UNKNOWN
                 }
-            }
-
-            override fun onError(t: Throwable) {
-                Log.e(TAG, "Manual start subscription error: ${t.message}")
-            }
-
-            override fun onCompleted() {
-                Log.d(TAG, "Manual start subscription completed")
+                listener?.onManualStartRequested(currentState)
             }
         })
     }
 
     fun subscribeToAll() {
+        resetTelemetryCaches()
         subscribeToSpeed()
         subscribeToIncline()
         subscribeToElapsedTime()
@@ -466,18 +432,80 @@ class GlassOsClient(
         subscribeToFanState()
     }
 
+    /**
+     * Read-only speed snapshot. Used when the speed stream goes quiet.
+     * Does not command the belt.
+     */
+    fun getSpeedKph(): Double? {
+        return try {
+            val empty = Empty.getDefaultInstance()
+            speedBlockingStub?.getSpeed(empty)?.lastKph
+        } catch (e: Exception) {
+            Log.e(TAG, "GetSpeed failed: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Read-only incline snapshot. Used after SetIncline if the stream stays quiet.
+     * Does not command the belt.
+     */
+    fun getInclinePercent(): Double? {
+        return try {
+            val empty = Empty.getDefaultInstance()
+            inclineBlockingStub?.getIncline(empty)?.lastInclinePercent
+        } catch (e: Exception) {
+            Log.e(TAG, "GetIncline failed: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Read-only elapsed-time snapshot. Used when a running belt stops ticking.
+     * Does not command the belt.
+     */
+    fun getElapsedSeconds(): Int? {
+        return try {
+            val empty = Empty.getDefaultInstance()
+            elapsedTimeBlockingStub?.getElapsedTime(empty)?.elapsedSeconds
+        } catch (e: Exception) {
+            Log.e(TAG, "GetElapsedTime failed: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Apply a polled speed sample through the same path as the stream.
+     */
+    fun applySpeedSample(kph: Double) {
+        lastSpeedKph = kph
+        listener?.onTelemetryHeartbeat()
+        listener?.onSpeedUpdate(kph)
+    }
+
+    fun applyInclineSample(percent: Double) {
+        lastInclinePercent = percent
+        listener?.onTelemetryHeartbeat()
+        listener?.onInclineUpdate(percent)
+    }
+
+    fun applyElapsedSample(seconds: Int) {
+        lastElapsedSeconds = seconds
+        listener?.onTelemetryHeartbeat()
+        listener?.onElapsedTimeUpdate(seconds)
+    }
+
     // ==================== Control Commands ====================
 
     fun setSpeed(kph: Double): Boolean {
         return try {
             val request = SpeedRequest.newBuilder().setKph(kph).build()
-            val result = speedBlockingStub?.setSpeed(request)
+            val result = speedBlockingStub?.let { GlassOsCommandDeadlines.apply(it) }?.setSpeed(request)
             val success = result?.hasSuccess() == true && result.success
             Log.d(TAG, "SetSpeed($kph): $success")
             success
         } catch (e: Exception) {
-            Log.e(TAG, "SetSpeed failed: ${e.message}")
-            listener?.onError("SetSpeed: ${e.message}")
+            logCommandFailure("SetSpeed", e)
             false
         }
     }
@@ -485,15 +513,23 @@ class GlassOsClient(
     fun setIncline(percent: Double): Boolean {
         return try {
             val request = InclineRequest.newBuilder().setPercent(percent).build()
-            val result = inclineBlockingStub?.setIncline(request)
+            val result = inclineBlockingStub?.let { GlassOsCommandDeadlines.apply(it) }?.setIncline(request)
             val success = result?.hasSuccess() == true && result.success
             Log.d(TAG, "SetIncline($percent): $success")
             success
         } catch (e: Exception) {
-            Log.e(TAG, "SetIncline failed: ${e.message}")
-            listener?.onError("SetIncline: ${e.message}")
+            logCommandFailure("SetIncline", e)
             false
         }
+    }
+
+    private fun logCommandFailure(command: String, error: Exception) {
+        if (GlassOsCommandDeadlines.isTimeout(error)) {
+            Log.e(TAG, "$command timed out after ${GlassOsCommandDeadlines.COMMAND_DEADLINE_SECONDS}s")
+        } else {
+            Log.e(TAG, "$command failed: ${error.message}")
+        }
+        listener?.onError("$command: ${error.message}")
     }
 
     fun getFanLevel(): Int {
@@ -1063,6 +1099,42 @@ class GlassOsClient(
         subscribeToConsoleState()
         subscribeToSleepState()
         subscribeToLockoutState()
+    }
+
+    private fun resetTelemetryCaches() {
+        lastSpeedKph = Double.NaN
+        lastInclinePercent = Double.NaN
+        lastElapsedSeconds = -1
+        lastWorkoutState = WorkoutState.WORKOUT_STATE_UNKNOWN
+    }
+
+    private fun markCriticalStreamEnded(stream: String, error: String?) {
+        if (closing.get()) return
+        if (!criticalStreamsHealthy.compareAndSet(true, false)) return
+        Log.e(TAG, "Critical stream ended: $stream${if (error != null) " ($error)" else ""}")
+        listener?.onCriticalStreamEnded(stream, error)
+        listener?.onConnectionStateChanged(false, "$stream stream ended")
+    }
+
+    private fun <T> criticalObserver(
+        stream: String,
+        onValue: (T) -> Unit
+    ): StreamObserver<T> = object : StreamObserver<T> {
+        override fun onNext(value: T) {
+            listener?.onTelemetryHeartbeat()
+            onValue(value)
+        }
+
+        override fun onError(t: Throwable) {
+            Log.e(TAG, "$stream subscription error: ${t.message}")
+            listener?.onError("$stream: ${t.message}")
+            markCriticalStreamEnded(stream, t.message)
+        }
+
+        override fun onCompleted() {
+            Log.w(TAG, "$stream subscription completed")
+            markCriticalStreamEnded(stream, null)
+        }
     }
 
 }

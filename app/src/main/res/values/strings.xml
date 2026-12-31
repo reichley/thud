@@ -16,6 +16,13 @@
     <string name="settings_incline_power_coefficient_label">Incline Power Coefficient (0 = none, 1 = full)</string>
     <string name="btn_cancel">Cancel</string>
     <string name="btn_save">Save</string>
+    <string name="settings_input_error_blank">Enter a number</string>
+    <string name="settings_input_error_numeric">Enter a valid number</string>
+    <string name="settings_input_error_finite">Enter a finite number</string>
+    <string name="settings_input_error_range">Must be %1$s to %2$s</string>
+    <string name="settings_input_error_integer">Enter a whole number</string>
+    <string name="settings_input_error_odd">Enter an odd number from 3 to 21</string>
+    <string name="settings_save_blocked">Fix the highlighted settings before saving</string>
 
     <!-- Settings Tabs -->
     <string name="settings_tab_dynamics">Dynamics</string>
@@ -42,6 +49,10 @@
     <string name="settings_hud_buttons_subtitle">HUD buttons</string>
     <string name="settings_hud_show_controller_button">Show Controller button</string>
     <string name="settings_hud_show_screenshot_button">Show Screenshot button</string>
+    <string name="settings_hud_minimize_timeout">Hide-all timeout</string>
+    <string name="settings_hud_minimize_timeout_suffix">s</string>
+    <string name="settings_hud_minimize_timeout_hint">3–15 seconds. tHUD hides, then comes back on its own.</string>
+    <string name="toast_hud_minimize_timeout_invalid">Hide-all timeout must be 3 to 15 seconds</string>
 
     <!-- FIT Export Tab -->
     <string name="fit_export_description">Configure device identity. IMPORTANT: Serial must differ from your Garmin watch for Training Load sync. Manufacturer 1=Garmin (Strava), 89=Tacx (Stryd).</string>
@@ -127,6 +138,9 @@
     <string name="screenshot_permission_denied">Screen capture permission denied</string>
     <string name="btn_settings">&#9881;</string>
     <string name="btn_close">X</string>
+    <string name="btn_minimize_content_description">Hide tHUD</string>
+    <string name="btn_restore_hud">Show tHUD</string>
+    <string name="btn_restore_hud_content_description">Show tHUD overlays</string>
 
     <!-- Popup Buttons -->
     <string name="pace_button_format">%1$s\n%2$s</string>
@@ -142,6 +156,8 @@
     <string name="label_heart_rate">HEART RATE</string>
     <string name="label_average_hr">AVERAGE</string>
     <string name="label_connecting">Connecting…</string>
+    <string name="hud_telemetry_stale">DATA STALE</string>
+    <string name="hud_telemetry_reconnecting">RECONNECTING</string>
     <string name="label_tss">TSS</string>
     <string name="hud_volume_up">VOL +</string>
     <string name="hud_volume_down">VOL -</string>
@@ -350,6 +366,12 @@
     <string name="fit_export_success">Saved: %1$s</string>
     <string name="fit_export_success_multi">Exported %1$d FIT files to Downloads/tHUD</string>
     <string name="fit_export_failed">Failed to save workout</string>
+    <string name="fit_export_failed_title">Workout not saved</string>
+    <string name="fit_export_failed_message">tHUD could not write the FIT file for %1$s. The run is still stored on this console. Retry the save, or leave it and tHUD will try again the next time it starts.</string>
+    <string name="fit_export_persist_failed">Could not keep a backup of this run. The workout was left in place so it is not lost.</string>
+    <string name="fit_export_retrying">Retrying workout save…</string>
+    <string name="btn_retry_export">Retry save</string>
+    <string name="btn_later">Later</string>
     <string name="fit_export_already_exported">Already saved</string>
     <string name="fit_export_no_data">No workout data to save</string>
     <string name="fit_export_too_short">Export skipped - run shorter than 1 minute</string>
@@ -630,4 +652,16 @@
     <string name="course_summary_title">Course map</string>
     <string name="course_summary_stats_line">%1$s  ·  %2$s  ·  %3$s  ·  ↑ %4$s  ·  %5$s  ·  %6$s / %7$s</string>
     <string name="course_summary_saved">Saved course map %1$s</string>
+
+    <!-- Typed entry validation. Previous stored value is kept. -->
+    <string name="typed_entry_blank">Enter a value</string>
+    <string name="typed_entry_invalid">That value is not valid</string>
+    <string name="typed_entry_pace_range">Pace must stay inside the treadmill speed range</string>
+    <string name="typed_entry_duration_range">Time must be between 0:10 and 2:00:00</string>
+    <string name="typed_entry_distance_range">Distance must be between 30 m and 50 km</string>
+    <string name="typed_entry_incline_range">Incline is outside the treadmill range</string>
+    <string name="typed_entry_incline_step">Incline must match the treadmill increment</string>
+    <string name="typed_entry_repeat_range">Repeat count must be a whole number from 2 to 100</string>
+    <string name="typed_entry_speed_increment_range">Speed step must be between 0.1 and 2.0</string>
+    <string name="typed_entry_incline_increment_range">Incline step must be between 0.5 and 5.0</string>
 </resources>

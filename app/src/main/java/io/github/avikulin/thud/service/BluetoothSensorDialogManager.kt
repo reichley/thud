@@ -251,6 +251,10 @@ class BluetoothSensorDialogManager(
         if (state.tymeConnected) {
             tymewearManager.getConnectedDeviceMac()?.let { reconnectingMacs.remove(it) }
         }
+        // Mirror automatic reconnects started by the sensor managers.
+        savedDevices.forEach { device ->
+            if (isDeviceReconnecting(device)) reconnectingMacs.add(device.mac)
+        }
 
         if (savedDevices.isEmpty()) {
             val noSavedText = TextView(service).apply {
@@ -351,8 +355,15 @@ class BluetoothSensorDialogManager(
                 }
                 addView(nameText)
 
-                // Show live data if connected
-                if (isConnected) {
+                // Show reconnecting or live data
+                if (!isConnected && isDeviceReconnecting(device)) {
+                    val reconnectingText = TextView(service).apply {
+                        text = service.getString(R.string.bt_status_reconnecting)
+                        setTextColor(ContextCompat.getColor(service, R.color.text_secondary))
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, service.resources.getDimension(R.dimen.dialog_item_subtitle_size))
+                    }
+                    addView(reconnectingText)
+                } else if (isConnected) {
                     val detailText = TextView(service).apply {
                         val lastDataTime = when (device.type) {
                             SensorDeviceType.HR_SENSOR -> formatLastDataTime(hrSensorManager.getLastDataTimestamp(device.mac))
@@ -399,7 +410,7 @@ class BluetoothSensorDialogManager(
                 addView(disconnectBtn)
             } else {
                 // Reconnect button with spinner - per device
-                val isReconnecting = reconnectingMacs.contains(device.mac)
+                val isReconnecting = reconnectingMacs.contains(device.mac) || isDeviceReconnecting(device)
                 val reconnectBtn = createReconnectButton(isReconnecting) {
                     // Clear any other reconnecting devices of the same type
                     val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
@@ -583,6 +594,14 @@ class BluetoothSensorDialogManager(
      */
     private fun formatBatteryLevel(percent: Int): String? {
         return if (percent >= 0) "$percent%" else null
+    }
+
+    private fun isDeviceReconnecting(device: SavedBluetoothDevice): Boolean {
+        return when (device.type) {
+            SensorDeviceType.HR_SENSOR -> hrSensorManager.isReconnecting(device.mac)
+            SensorDeviceType.FOOT_POD -> strydManager.isReconnecting
+            SensorDeviceType.BREATHING -> tymewearManager.isReconnecting
+        }
     }
 
     private fun sensorIcon(type: SensorDeviceType): String {

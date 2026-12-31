@@ -117,6 +117,7 @@ class RemoteControlActivity : AppCompatActivity() {
         HUDService.notifyActivityForeground(this)
         val loaded = loadUnitSystem()
         if (loaded != appliedUnitSystem && ::thudBindingAdapter.isInitialized) {
+            commitPendingBindingEdits()
             appliedUnitSystem = loaded
             thudBindingAdapter.notifyDataSetChanged()
         }
@@ -130,8 +131,16 @@ class RemoteControlActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        commitPendingBindingEdits()
         super.onPause()
         HUDService.notifyActivityBackground(this)
+    }
+
+    private fun commitPendingBindingEdits() {
+        if (::thudBindingAdapter.isInitialized) {
+            currentFocus?.clearFocus()
+            thudBindingAdapter.commitPendingEdits()
+        }
     }
 
     override fun onDestroy() {
@@ -142,7 +151,10 @@ class RemoteControlActivity : AppCompatActivity() {
     }
 
     private fun setupHeader() {
-        findViewById<Button>(R.id.btnClose).setOnClickListener { finish() }
+        findViewById<Button>(R.id.btnClose).setOnClickListener {
+            commitPendingBindingEdits()
+            finish()
+        }
 
         findViewById<Button>(R.id.btnAddRemote).setOnClickListener { requestBluetoothThenAddRemote() }
 

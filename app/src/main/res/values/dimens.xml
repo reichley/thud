@@ -37,6 +37,11 @@
     <dimen name="service_button_corner_radius">12dp</dimen>
     <dimen name="service_button_width">80dp</dimen>
     <dimen name="service_button_height">80dp</dimen>
+    <!-- Temporary hide-all restore chip. Height matches HUD buttons so it stays hittable mid-run. -->
+    <dimen name="hud_restore_handle_width">168dp</dimen>
+    <dimen name="hud_restore_handle_height">80dp</dimen>
+    <dimen name="hud_restore_handle_text_size">22sp</dimen>
+    <dimen name="hud_restore_handle_corner_radius">16dp</dimen>
 
     <!-- Popup text sizes -->
     <dimen name="text_popup_button">30sp</dimen>
@@ -90,6 +95,11 @@
     <dimen name="settings_profile_input_width">125dp</dimen>
     <dimen name="settings_profile_input_height">60dp</dimen>
     <dimen name="settings_profile_input_text_size">20sp</dimen>
+    <!-- Compact Settings number fields and dropdowns on dense tabs. -->
+    <dimen name="settings_compact_input_width">110dp</dimen>
+    <dimen name="settings_compact_input_height">40dp</dimen>
+    <dimen name="settings_compact_input_text_size">16sp</dimen>
+    <dimen name="settings_input_error_size">11sp</dimen>
 
     <!-- ==================== Workout Panel ==================== -->
 
@@ -183,8 +193,9 @@
     <dimen name="inline_step_indent">40dp</dimen>
     <dimen name="inline_step_type_width">90dp</dimen>
     <dimen name="inline_step_duration_width">120dp</dimen>
-    <dimen name="inline_step_pace_width">80dp</dimen>
-    <dimen name="inline_step_incline_width">70dp</dimen>
+    <dimen name="inline_step_pace_width">92dp</dimen>
+    <dimen name="inline_step_incline_width">76dp</dimen>
+    <dimen name="typed_entry_padding">4dp</dimen>
 
     <!-- ==================== Sentinel Rows (Warmup/Cooldown) ==================== -->
 

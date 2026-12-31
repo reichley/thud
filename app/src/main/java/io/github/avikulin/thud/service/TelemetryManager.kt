@@ -53,6 +53,9 @@ class TelemetryManager(
          * A profile-gated start that was waiting on the restart can run now.
          */
         fun onTreadmillReady()
+
+        /** HUD warning when GlassOS numbers are stale or the link is reconnecting. */
+        fun onTelemetryLinkState(linkState: TelemetryFreshness.LinkState) {}
     }
 
     var listener: Listener? = null
@@ -62,6 +65,8 @@ class TelemetryManager(
     private var currentWorkoutState = WorkoutState.WORKOUT_STATE_UNKNOWN
     private val prefs: SharedPreferences = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
     private var hasEverConnected = false  // Tracks if this is initial connection vs reconnection
+    private val freshness = TelemetryFreshness()
+    @Volatile private var lastPublishedLinkState = TelemetryFreshness.LinkState.RECONNECTING
 
     /**
      * Get the GlassOS client instance.
@@ -89,6 +94,8 @@ class TelemetryManager(
         while (state.isRunning) {
             try {
                 Log.d(TAG, "Connecting to iFit GlassOS...")
+                freshness.onDisconnected()
+                publishLinkState(TelemetryFreshness.LinkState.RECONNECTING)
                 listener?.onConnectionLost() // Show "connecting" status
 
                 glassOsClient = GlassOsClient(context)
@@ -98,6 +105,7 @@ class TelemetryManager(
                     val isReconnection = hasEverConnected
                     hasEverConnected = true
                     state.reconnectAttempts = 0
+                    freshness.onConnected(System.currentTimeMillis())
                     Log.d(TAG, "Connection established (isReconnection=$isReconnection)")
                     listener?.onConnectionEstablished(isReconnection)
 
@@ -146,9 +154,13 @@ class TelemetryManager(
 
                     // HR auto-connect is now handled by HrSensorManager (direct BLE)
 
-                    // Keep coroutine alive while connected
+                    // Keep coroutine alive while connected. Stream death or stale
+                    // running telemetry drops isConnected() so this loop can reconnect.
                     while (state.isRunning && glassOsClient?.isConnected() == true) {
                         delay(1000)
+                        if (!monitorTelemetryHealth()) {
+                            break
+                        }
                     }
                 } else {
                     throw Exception("Connection failed")
@@ -172,6 +184,7 @@ class TelemetryManager(
                 val delaySeconds = minOf(state.reconnectAttempts * 2, 30)
                 delay(delaySeconds * 1000L)
             } finally {
+                freshness.onDisconnected()
                 glassOsClient?.disconnect()
             }
         }
@@ -205,27 +218,31 @@ class TelemetryManager(
     // to distinguish our own commands from physical button speed changes in onSpeedUpdate.
     @Volatile private var lastCommandedRawSpeed = 0.0
     private val fanCommandLock = Any()
+    // Serializes speed/incline RPCs so a slow command cannot overlap a newer one.
+    private val beltCommandLock = Any()
 
     /**
      * Set treadmill speed (adjusted speed, will be converted to treadmill speed).
      * Updates [ServiceStateHolder.targetAdjustedSpeedKph] for stable display/recording.
      */
     fun setTreadmillSpeed(adjustedKph: Double): Boolean {
-        val rawIncline = state.currentRawInclinePercent
-        val raw = state.adjustedToRawSpeed(adjustedKph, rawIncline)
-        val lo = minOf(state.minSpeedKph, state.maxSpeedKph)
-        val hi = maxOf(state.minSpeedKph, state.maxSpeedKph)
-        // In-range commands are unchanged. Out-of-range commands stay inside the console min/max.
-        val (adjusted, treadmillKph) = when {
-            raw < lo -> Pair(state.rawToAdjustedSpeed(lo, rawIncline), lo)
-            raw > hi -> Pair(state.rawToAdjustedSpeed(hi, rawIncline), hi)
-            else -> Pair(adjustedKph, raw)
+        synchronized(beltCommandLock) {
+            val rawIncline = state.currentRawInclinePercent
+            val raw = state.adjustedToRawSpeed(adjustedKph, rawIncline)
+            val lo = minOf(state.minSpeedKph, state.maxSpeedKph)
+            val hi = maxOf(state.minSpeedKph, state.maxSpeedKph)
+            // In-range commands are unchanged. Out-of-range commands stay inside the console min/max.
+            val (adjusted, treadmillKph) = when {
+                raw < lo -> Pair(state.rawToAdjustedSpeed(lo, rawIncline), lo)
+                raw > hi -> Pair(state.rawToAdjustedSpeed(hi, rawIncline), hi)
+                else -> Pair(adjustedKph, raw)
+            }
+            state.targetAdjustedSpeedKph = adjusted
+            lastCommandedRawSpeed = treadmillKph
+            val success = glassOsClient?.setSpeed(treadmillKph) ?: false
+            Log.d(TAG, "Set speed: $adjusted kph (adjusted) -> $treadmillKph kph (treadmill): $success")
+            return success
         }
-        state.targetAdjustedSpeedKph = adjusted
-        lastCommandedRawSpeed = treadmillKph
-        val success = glassOsClient?.setSpeed(treadmillKph) ?: false
-        Log.d(TAG, "Set speed: $adjusted kph (adjusted) -> $treadmillKph kph (treadmill): $success")
-        return success
     }
 
     /**
@@ -241,14 +258,23 @@ class TelemetryManager(
      * @param effectivePercent Incline to show and target. With adjustment 0 this is the console percent.
      */
     fun setTreadmillIncline(effectivePercent: Double): Boolean {
-        val rawMin = state.minInclinePercent + state.inclineAdjustment
-        val rawMax = state.maxInclinePercent + state.inclineAdjustment
-        val requested = InclineMapping.toConsole(effectivePercent, state.inclineAdjustment)
-        val newTreadmillPercent = InclineMapping.clampToConsole(requested, rawMin, rawMax)
-        val success = glassOsClient?.setIncline(newTreadmillPercent) ?: false
-        compensateSpeedForInclineChange(newTreadmillPercent)
-        Log.d(TAG, "Set incline: effective=$effectivePercent%, treadmill=$newTreadmillPercent%: $success")
-        return success
+        synchronized(beltCommandLock) {
+            val rawMin = state.minInclinePercent + state.inclineAdjustment
+            val rawMax = state.maxInclinePercent + state.inclineAdjustment
+            val requested = InclineMapping.toConsole(effectivePercent, state.inclineAdjustment)
+            val newTreadmillPercent = InclineMapping.clampToConsole(requested, rawMin, rawMax)
+            val success = glassOsClient?.setIncline(newTreadmillPercent) ?: false
+            if (success) {
+                freshness.onInclineCommand(
+                    commandedPercent = newTreadmillPercent,
+                    currentPercent = state.currentRawInclinePercent,
+                    nowMs = System.currentTimeMillis()
+                )
+            }
+            compensateSpeedForInclineChange(newTreadmillPercent)
+            Log.d(TAG, "Set incline: effective=$effectivePercent%, treadmill=$newTreadmillPercent%: $success")
+            return success
+        }
     }
 
     /**
@@ -481,6 +507,7 @@ class TelemetryManager(
     }
 
     override fun onInclineUpdate(percent: Double) {
+        freshness.onInclineReading(System.currentTimeMillis())
         // adjustment 0: the console percent is stored unchanged.
         val effectivePercent = InclineMapping.toEffective(percent, state.inclineAdjustment)
         state.currentInclinePercent = effectivePercent
@@ -508,6 +535,20 @@ class TelemetryManager(
         Log.e(TAG, "Error: $error")
     }
 
+    override fun onTelemetryHeartbeat() {
+        freshness.onHeartbeat(System.currentTimeMillis())
+        val status = freshness.evaluate(System.currentTimeMillis(), beltActivity())
+        if (status == TelemetryFreshness.LinkState.LIVE) {
+            publishLinkState(status)
+        }
+    }
+
+    override fun onCriticalStreamEnded(stream: String, error: String?) {
+        Log.e(TAG, "Critical GlassOS stream ended: $stream ${error ?: ""}")
+        freshness.onCriticalStreamEnded()
+        publishLinkState(TelemetryFreshness.LinkState.STALE)
+    }
+
     override fun onWorkoutStateChanged(workoutState: WorkoutState) {
         Log.d(TAG, "Workout state changed: $workoutState")
         val previousState = currentWorkoutState
@@ -524,5 +565,62 @@ class TelemetryManager(
 
     override fun onFanStateUpdate(level: Int) {
         applyFanLevel(level)
+    }
+
+    /**
+     * One-second health tick. Returns false when the wait loop should drop the
+     * channel and reconnect. Read-only GetSpeed/GetIncline/GetElapsedTime polls
+     * never command the belt.
+     */
+    private fun monitorTelemetryHealth(): Boolean {
+        val now = System.currentTimeMillis()
+        val belt = beltActivity()
+        if (freshness.needsHealthPoll(now, belt) || freshness.inclineNeedsReadback(now)) {
+            if (refreshTelemetryFromReads()) {
+                freshness.onHeartbeat(System.currentTimeMillis())
+            } else {
+                Log.w(TAG, "GlassOS health poll failed; treating telemetry as stale")
+                freshness.onCriticalStreamEnded()
+            }
+        }
+
+        val status = freshness.evaluate(System.currentTimeMillis(), belt)
+        publishLinkState(status)
+        if (freshness.shouldReconnect(status)) {
+            Log.w(TAG, "Telemetry stale; leaving wait loop to reconnect")
+            return false
+        }
+        return glassOsClient?.isConnected() == true
+    }
+
+    private fun refreshTelemetryFromReads(): Boolean {
+        val client = glassOsClient ?: return false
+        val speed = client.getSpeedKph()
+        val incline = client.getInclinePercent()
+        val elapsed = client.getElapsedSeconds()
+        if (speed == null || incline == null) {
+            return false
+        }
+        client.applySpeedSample(speed)
+        client.applyInclineSample(incline)
+        if (elapsed != null) client.applyElapsedSample(elapsed)
+        Log.d(TAG, "Health poll: speed=$speed incline=$incline elapsed=$elapsed")
+        return true
+    }
+
+    private fun beltActivity(): TelemetryFreshness.BeltActivity {
+        return when (state.treadmillWorkoutState) {
+            WorkoutState.WORKOUT_STATE_RUNNING -> TelemetryFreshness.BeltActivity.RUNNING
+            WorkoutState.WORKOUT_STATE_PAUSED -> TelemetryFreshness.BeltActivity.PAUSED
+            else -> TelemetryFreshness.BeltActivity.IDLE
+        }
+    }
+
+    private fun publishLinkState(status: TelemetryFreshness.LinkState) {
+        if (status == lastPublishedLinkState) return
+        lastPublishedLinkState = status
+        mainHandler.post {
+            listener?.onTelemetryLinkState(status)
+        }
     }
 }

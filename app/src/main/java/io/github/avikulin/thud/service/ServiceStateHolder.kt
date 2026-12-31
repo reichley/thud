@@ -294,6 +294,10 @@ class ServiceStateHolder {
     @Volatile var hudShowControllerButton = false
     @Volatile var hudShowScreenshotButton = false
 
+    // ==================== Temporary Hide-All ====================
+    // Seconds the HUD stays hidden after the minimize button. Per-profile.
+    @Volatile var hudMinimizeTimeoutSeconds = HudMinimizeTimeout.DEFAULT_SECONDS
+
     // ==================== FTMS Server Settings ====================
     // Control BLE and DirCon (WiFi) FTMS server behavior
     @Volatile var ftmsBleReadEnabled = false           // BLE: broadcast treadmill data

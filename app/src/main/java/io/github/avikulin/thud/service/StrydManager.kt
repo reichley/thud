@@ -90,10 +90,13 @@ class StrydManager(
 
     // Auto-reconnect on unexpected disconnect
     private var intentionalDisconnect = false
-    private var reconnectAttempt = 0
-    private val MAX_RECONNECT_ATTEMPTS = 3
-    private val RECONNECT_DELAYS = longArrayOf(5000, 10000, 20000)
-    private var reconnectRunnable: Runnable? = null
+    private val reconnectController = BleReconnectController(
+        poster = BleReconnectController.handlerPoster(handler),
+        canRetry = { canRetryReconnect() },
+        reconnect = { reconnectSavedFootPod() }
+    )
+
+    val isReconnecting: Boolean get() = reconnectController.isReconnecting
 
     // Scan timeout tracking
     private var scanTimeoutRunnable: Runnable? = null
@@ -478,11 +481,19 @@ class StrydManager(
 
         statusText?.text = service.getString(R.string.foot_pod_connecting)
 
+        intentionalDisconnect = false
+        reconnectController.onConnectStarted()
+
         // Disconnect existing connection
         bluetoothGatt?.close()
 
         connectedDevice = device
         bluetoothGatt = device.connectGatt(service, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        if (bluetoothGatt == null) {
+            Log.e(TAG, "connectGatt returned null")
+            reconnectController.onConnectFailed()
+            scheduleReconnect()
+        }
     }
 
     /**
@@ -493,7 +504,7 @@ class StrydManager(
         Log.d(TAG, "Disconnecting from Stryd")
 
         intentionalDisconnect = true
-        cancelPendingReconnect()
+        reconnectController.stop()
 
         bluetoothGatt?.disconnect()
         bluetoothGatt?.close()
@@ -520,7 +531,8 @@ class StrydManager(
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     Log.d(TAG, "Connected to GATT server")
-                    reconnectAttempt = 0
+                    reconnectController.onConnected()
+                    intentionalDisconnect = false
                     // Save device to unified list for auto-connect
                     val deviceName = BluetoothPermissions.safeDeviceName(service, gatt.device, "Stryd")
                     val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
@@ -536,6 +548,8 @@ class StrydManager(
                     Log.d(TAG, "Disconnected from GATT server")
                     val wasIntentional = intentionalDisconnect
                     intentionalDisconnect = false
+                    if (bluetoothGatt == gatt) bluetoothGatt = null
+                    gatt.close()
                     handler.post {
                         state.strydConnected = false
                         state.currentPowerWatts = 0.0
@@ -543,15 +557,17 @@ class StrydManager(
                         state.currentCadenceSpm = 0
                         state.currentStrydSpeedKph = 0.0
                         batteryLevelPercent = -1
+                        reconnectController.onConnectFailed()
+
+                        // Auto-reconnect on unexpected disconnect while service is alive
+                        if (!wasIntentional) {
+                            scheduleReconnect()
+                        }
+
                         listener?.onStrydDisconnected()
 
                         if (dialogView != null) {
                             updateDialogForDisconnected()
-                        }
-
-                        // Auto-reconnect on unexpected disconnect while service is alive
-                        if (!wasIntentional && state.isRunning) {
-                            scheduleReconnect()
                         }
                     }
                 }
@@ -1013,34 +1029,38 @@ class StrydManager(
     }
 
     /**
-     * Schedule a reconnect attempt with exponential backoff.
-     * Attempts to reconnect to the last saved Stryd foot pod.
+     * Schedule a reconnect attempt with capped exponential backoff.
+     * Keeps retrying while the service is alive and a foot pod is still saved.
      */
     private fun scheduleReconnect() {
-        if (reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
-            Log.w(TAG, "Max reconnect attempts ($MAX_RECONNECT_ATTEMPTS) reached, giving up")
-            reconnectAttempt = 0
-            return
-        }
-        val delay = RECONNECT_DELAYS[reconnectAttempt]
-        Log.d(TAG, "Scheduling Stryd reconnect attempt ${reconnectAttempt + 1}/$MAX_RECONNECT_ATTEMPTS in ${delay}ms")
-        reconnectAttempt++
-        val runnable = Runnable {
-            if (!state.isRunning) return@Runnable
-            Log.d(TAG, "Attempting Stryd auto-reconnect")
-            autoConnect()
-        }
-        reconnectRunnable = runnable
-        handler.postDelayed(runnable, delay)
+        reconnectController.schedule()
     }
 
-    /**
-     * Cancel any pending reconnect attempt.
-     */
-    private fun cancelPendingReconnect() {
-        reconnectRunnable?.let { handler.removeCallbacks(it) }
-        reconnectRunnable = null
-        reconnectAttempt = 0
+    private fun reconnectSavedFootPod() {
+        if (state.strydConnected) {
+            reconnectController.onConnected()
+            return
+        }
+        if (bluetoothGatt != null) {
+            Log.d(TAG, "Skipping Stryd reconnect; GATT already active")
+            return
+        }
+        Log.d(TAG, "Attempting Stryd auto-reconnect")
+        autoConnect()
+        if (bluetoothGatt == null && !state.strydConnected) {
+            reconnectController.onConnectFailed()
+            scheduleReconnect()
+        }
+    }
+
+    private fun canRetryReconnect(): Boolean {
+        val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val stillSelected = SavedBluetoothDevices.getByType(prefs, SensorDeviceType.FOOT_POD).isNotEmpty()
+        return BleReconnectPolicy.shouldRetry(
+            serviceRunning = state.isRunning,
+            deviceStillSelected = stillSelected,
+            userStopped = intentionalDisconnect
+        )
     }
 
     /**
@@ -1048,7 +1068,7 @@ class StrydManager(
      */
     @SuppressLint("MissingPermission")
     fun cleanup() {
-        cancelPendingReconnect()
+        reconnectController.stop()
         removeDialog()
         removeMetricSelector()
         stopScan()
@@ -1062,10 +1082,12 @@ class StrydManager(
     fun forgetDevice(mac: String) {
         val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
 
-        // If this is the currently connected device, disconnect first
-        if (connectedDevice?.address == mac) {
+        // Stop reconnects for this pod even if the link already dropped.
+        if (connectedDevice?.address == mac || reconnectController.isReconnecting) {
             disconnect()
             lastDataTimestampMs = 0L
+        } else {
+            reconnectController.stop()
         }
 
         SavedBluetoothDevices.remove(prefs, mac)
@@ -1142,14 +1164,23 @@ class StrydManager(
             Log.w(TAG, "Missing Bluetooth permissions for foot pod connect")
             return
         }
-        if (bluetoothAdapter == null) return
+        if (bluetoothAdapter == null) {
+            reconnectController.onConnectFailed()
+            scheduleReconnect()
+            return
+        }
         try {
             val device = bluetoothAdapter?.getRemoteDevice(mac)
             if (device != null) {
                 connectToDevice(device)
+            } else {
+                reconnectController.onConnectFailed()
+                scheduleReconnect()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to connect to $mac: ${e.message}")
+            reconnectController.onConnectFailed()
+            scheduleReconnect()
         }
     }
 
