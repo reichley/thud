@@ -22,7 +22,9 @@ class CourseMapSummaryRenderer(private val context: Context) {
     fun render(
         track: CourseGeometry.CourseTrack,
         stats: CourseMapPhoto.Stats,
-        topoEnabled: Boolean
+        topoEnabled: Boolean,
+        completedRanges: List<ClosedFloatingPointRange<Double>> = emptyList(),
+        recordedSegments: List<CourseGeometry.CourseTrack> = emptyList()
     ): Bitmap {
         val resources = context.resources
         val width = resources.getDimensionPixelSize(R.dimen.course_summary_width)
@@ -57,7 +59,9 @@ class CourseMapSummaryRenderer(private val context: Context) {
             track = track,
             distanceM = stats.progressM,
             coverage = if (tiles.isNotEmpty()) coverage else null,
-            tileBitmaps = tiles
+            tileBitmaps = tiles,
+            completedRanges = completedRanges,
+            recordedSegments = recordedSegments
         )
         canvas.restore()
 

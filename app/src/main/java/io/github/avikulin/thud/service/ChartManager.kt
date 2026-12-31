@@ -379,7 +379,7 @@ class ChartManager(
 
     fun refreshCoursePanel() {
         val manager = courseMode ?: return
-        coursePanelView?.bind(manager.snapshot())
+        coursePanelView?.bind(manager.snapshot(), workoutRecorder.getWorkoutData())
     }
 
     /**

@@ -20,20 +20,23 @@ class CourseModeManager internal constructor(
     private val state: ServiceStateHolder,
     private val repository: CourseRepository,
     private val setTreadmillIncline: (Double) -> Boolean,
-    private val getDistanceMeters: () -> Double
+    private val getDistanceMeters: () -> Double,
+    private val isRunInProgress: () -> Boolean = { false }
 ) {
     constructor(
         context: Context,
         state: ServiceStateHolder,
         repository: CourseRepository,
         setTreadmillIncline: (Double) -> Boolean,
-        getDistanceMeters: () -> Double
+        getDistanceMeters: () -> Double,
+        isRunInProgress: () -> Boolean = { false }
     ) : this(
         prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE),
         state = state,
         repository = repository,
         setTreadmillIncline = setTreadmillIncline,
-        getDistanceMeters = getDistanceMeters
+        getDistanceMeters = getDistanceMeters,
+        isRunInProgress = isRunInProgress
     )
 
     companion object {
@@ -195,16 +198,22 @@ class CourseModeManager internal constructor(
 
     /**
      * Drop the loaded course without deleting it from the saved list.
-     * Does not command speed or incline; the belt stays at its current incline.
-     * Course Mode stops owning incline because [ownsIncline] requires a track.
+     * Never commands speed. When a run is underway and Course Mode was
+     * controlling incline, commands 0% once through [setTreadmillIncline].
+     * Otherwise the belt stays at its current incline.
      */
     fun unloadCourse() {
+        val resetInclineToFlat = ownsIncline() && isRunInProgress()
         selectedCourseId = null
         prefs.edit().remove(SettingsManager.PREF_COURSE_SELECTED_ID).apply()
         loadedCourse = null
         track = null
         courseDistanceOffsetM = 0.0
         inclineEngine.reset()
+        if (resetInclineToFlat) {
+            Log.d(TAG, "Course unloaded mid-run; commanding 0% incline")
+            setTreadmillIncline(0.0)
+        }
         onStateChanged?.invoke()
     }
 
