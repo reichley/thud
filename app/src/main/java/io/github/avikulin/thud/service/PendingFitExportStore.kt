@@ -148,6 +148,7 @@ class PendingFitExportStore(
                     put("hr", dp.heartRateBpm)
                     put("di", dp.distanceKm)
                     put("ev", dp.elevationGainM)
+                    put("ed", dp.elevationLossM)
                     put("ca", dp.caloriesKcal)
                     put("pw", dp.powerWatts)
                     put("rp", dp.rawPowerWatts)
@@ -200,6 +201,7 @@ class PendingFitExportStore(
                 heartRateBpm = dp.getDouble("hr"),
                 distanceKm = dp.getDouble("di"),
                 elevationGainM = dp.getDouble("ev"),
+                elevationLossM = dp.optDouble("ed", 0.0),
                 caloriesKcal = dp.optDouble("ca", 0.0),
                 powerWatts = dp.optDouble("pw", 0.0),
                 rawPowerWatts = dp.optDouble("rp", 0.0),

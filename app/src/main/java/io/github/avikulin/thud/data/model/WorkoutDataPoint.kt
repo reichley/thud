@@ -11,6 +11,7 @@ data class WorkoutDataPoint(
     val heartRateBpm: Double,
     val distanceKm: Double,
     val elevationGainM: Double,
+    val elevationLossM: Double = 0.0,  // Cumulative descent from negative incline
     val caloriesKcal: Double = 0.0,  // Cumulative calories burned
     // Stryd foot pod metrics
     val powerWatts: Double = 0.0,           // Total adjusted power (raw + incline)
