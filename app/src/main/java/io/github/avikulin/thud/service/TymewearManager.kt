@@ -314,7 +314,8 @@ class TymewearManager(
         return BleReconnectPolicy.shouldRetry(
             serviceRunning = state.isRunning,
             deviceStillSelected = stillSelected,
-            userStopped = intentionalDisconnect
+            userStopped = intentionalDisconnect,
+            sessionActive = state.bleSensorSessionActive
         )
     }
 

@@ -182,6 +182,7 @@ class SettingsManager(
         const val PREF_HUD_SHOW_CONTROLLER_BUTTON = "hud_show_controller_button"
         const val PREF_HUD_SHOW_SCREENSHOT_BUTTON = "hud_show_screenshot_button"
         const val PREF_HUD_MINIMIZE_TIMEOUT_SECONDS = "hud_minimize_timeout_seconds"
+        const val PREF_SENSOR_IDLE_TIMEOUT_MINUTES = "sensor_idle_timeout_minutes"
 
         // Remote control settings
         const val PREF_REMOTE_BINDINGS = "remote_bindings"
@@ -229,6 +230,7 @@ class SettingsManager(
         const val DEFAULT_HUD_SHOW_CONTROLLER_BUTTON = false
         const val DEFAULT_HUD_SHOW_SCREENSHOT_BUTTON = false
         const val DEFAULT_HUD_MINIMIZE_TIMEOUT_SECONDS = HudMinimizeTimeout.DEFAULT_SECONDS
+        const val DEFAULT_SENSOR_IDLE_TIMEOUT_MINUTES = SensorConnectionPolicy.DEFAULT_IDLE_TIMEOUT_MINUTES
 
         // DFA alpha1 defaults (matching DfaAlpha1Calculator constructor defaults)
         const val DEFAULT_DFA_WINDOW_DURATION_SEC = 120
@@ -423,6 +425,7 @@ class SettingsManager(
     private var fieldCalcHrArtifactThreshold: BoundNumberField? = null
     private var dropdownCalcHrMedianWindow: OverlayDropdown? = null
     private var calcHrMedianOptions: List<Int> = emptyList()
+    private var dropdownSensorIdleTimeout: OverlayDropdown? = null
 
     // DFA Alpha1 tab fields
     private var dfaAlpha1Content: View? = null
@@ -564,6 +567,9 @@ class SettingsManager(
         )
         state.hudMinimizeTimeoutSeconds = HudMinimizeTimeout.clamp(
             prefs.getInt(PREF_HUD_MINIMIZE_TIMEOUT_SECONDS, DEFAULT_HUD_MINIMIZE_TIMEOUT_SECONDS)
+        )
+        state.sensorIdleTimeoutMinutes = SensorConnectionPolicy.clampTimeoutMinutes(
+            prefs.getInt(PREF_SENSOR_IDLE_TIMEOUT_MINUTES, DEFAULT_SENSOR_IDLE_TIMEOUT_MINUTES)
         )
 
         // FTMS Server settings (all disabled by default)
@@ -3093,6 +3099,30 @@ class SettingsManager(
             }
             addView(hrSensorsHeader)
 
+            val idleTimeoutOptions = SensorConnectionPolicy.IDLE_TIMEOUT_OPTIONS_MINUTES
+            dropdownSensorIdleTimeout = createBoundDropdown(
+                labels = idleTimeoutOptions.map {
+                    service.getString(R.string.settings_sensor_idle_timeout_minutes, it)
+                },
+                initialIndex = idleTimeoutOptions.indexOf(state.sensorIdleTimeoutMinutes).coerceAtLeast(0),
+                compact = false,
+                widthPx = spinnerWidth
+            ) { }
+            addView(createSettingsRow(
+                service.getString(R.string.settings_sensor_idle_timeout),
+                dropdownSensorIdleTimeout!!.view
+            ))
+            addView(TextView(service).apply {
+                text = service.getString(R.string.settings_sensor_idle_timeout_hint)
+                setTextColor(ContextCompat.getColor(service, R.color.text_label))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = rowSpacing / 2
+                }
+            })
+
             // Calc HR enabled checkbox
             checkCalcHrEnabled = CheckBox(service).apply {
                 text = service.getString(R.string.settings_calc_hr_enabled)
@@ -3738,6 +3768,12 @@ class SettingsManager(
                 state.calcHrMedianWindow
             }
         }
+        dropdownSensorIdleTimeout?.let {
+            val options = SensorConnectionPolicy.IDLE_TIMEOUT_OPTIONS_MINUTES
+            state.sensorIdleTimeoutMinutes = options.getOrElse(it.selectedIndex) {
+                state.sensorIdleTimeoutMinutes
+            }
+        }
 
         fieldDfaWindowDuration?.let { state.dfaWindowDurationSec = it.canonical.toInt() }
         fieldDfaArtifactThreshold?.let { state.dfaArtifactThreshold = it.canonical }
@@ -3873,6 +3909,7 @@ class SettingsManager(
             putBoolean(PREF_HUD_SHOW_CONTROLLER_BUTTON, state.hudShowControllerButton)
             putBoolean(PREF_HUD_SHOW_SCREENSHOT_BUTTON, state.hudShowScreenshotButton)
             putInt(PREF_HUD_MINIMIZE_TIMEOUT_SECONDS, state.hudMinimizeTimeoutSeconds)
+            putInt(PREF_SENSOR_IDLE_TIMEOUT_MINUTES, state.sensorIdleTimeoutMinutes)
 
             // FTMS Server settings
             putBoolean(PREF_FTMS_BLE_READ_ENABLED, state.ftmsBleReadEnabled)
@@ -4003,6 +4040,7 @@ class SettingsManager(
         fieldCalcHrEmaAlpha = null
         fieldCalcHrArtifactThreshold = null
         dropdownCalcHrMedianWindow = null
+        dropdownSensorIdleTimeout = null
 
         fieldDfaWindowDuration = null
         fieldDfaArtifactThreshold = null
