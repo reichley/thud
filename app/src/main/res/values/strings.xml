@@ -142,6 +142,8 @@
     <string name="label_heart_rate">HEART RATE</string>
     <string name="label_average_hr">AVERAGE</string>
     <string name="label_connecting">Connecting…</string>
+    <string name="hud_telemetry_stale">DATA STALE</string>
+    <string name="hud_telemetry_reconnecting">RECONNECTING</string>
     <string name="label_tss">TSS</string>
     <string name="hud_volume_up">VOL +</string>
     <string name="hud_volume_down">VOL -</string>

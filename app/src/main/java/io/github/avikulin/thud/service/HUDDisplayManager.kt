@@ -69,6 +69,7 @@ class HUDDisplayManager(
     private var tvPace: TextView? = null
     private var tvRawSpeed: TextView? = null
     private var tvTime: TextView? = null
+    private var tvTelemetryStatus: TextView? = null
     private var tvDistance: TextView? = null
     private var tvDistanceUnit: TextView? = null
     private var tvHeartRate: TextView? = null
@@ -118,6 +119,7 @@ class HUDDisplayManager(
     private var lastHeartRateBpm: Double = Double.NaN
     private var lastDistanceDisplay: Double = Double.NaN
     private var lastClimbDisplay: Double = Double.NaN
+    private var lastTelemetryLinkState = TelemetryFreshness.LinkState.LIVE
 
     // Cached colors — initialized in showHud() to avoid repeated ContextCompat.getColor lookups
     private var colorTextPrimary = 0
@@ -199,6 +201,7 @@ class HUDDisplayManager(
             tvPace = topView?.findViewById(R.id.tvPace)
             tvRawSpeed = topView?.findViewById(R.id.tvRawSpeed)
             tvTime = topView?.findViewById(R.id.tvTime)
+            tvTelemetryStatus = topView?.findViewById(R.id.tvTelemetryStatus)
             tvDistance = topView?.findViewById(R.id.tvDistance)
             tvDistanceUnit = topView?.findViewById(R.id.tvDistanceUnit)
             tvHeartRate = topView?.findViewById(R.id.tvHeartRate)
@@ -320,6 +323,7 @@ class HUDDisplayManager(
             tvPace = null
             tvRawSpeed = null
             tvTime = null
+            tvTelemetryStatus = null
             tvDistance = null
             tvDistanceUnit = null
             tvHeartRate = null
@@ -405,6 +409,31 @@ class HUDDisplayManager(
         val elapsedSeconds = getWorkoutElapsedSeconds?.invoke() ?: state.currentElapsedSeconds
         tvTime?.text = PaceConverter.formatDuration(elapsedSeconds)
         updateFanState(state.currentFanLevel)
+        updateTelemetryLinkState(lastTelemetryLinkState)
+    }
+
+    /**
+     * Non-intrusive TIME-box subtitle: DATA STALE or RECONNECTING.
+     * Hidden while GlassOS telemetry is live so frozen numbers are obvious.
+     */
+    fun updateTelemetryLinkState(linkState: TelemetryFreshness.LinkState) {
+        lastTelemetryLinkState = linkState
+        mainHandler.post {
+            val statusView = tvTelemetryStatus ?: return@post
+            when (linkState) {
+                TelemetryFreshness.LinkState.LIVE -> {
+                    statusView.visibility = View.INVISIBLE
+                }
+                TelemetryFreshness.LinkState.STALE -> {
+                    statusView.text = service.getString(R.string.hud_telemetry_stale)
+                    statusView.visibility = View.VISIBLE
+                }
+                TelemetryFreshness.LinkState.RECONNECTING -> {
+                    statusView.text = service.getString(R.string.hud_telemetry_reconnecting)
+                    statusView.visibility = View.VISIBLE
+                }
+            }
+        }
     }
 
     fun updateFanState(level: Int) {

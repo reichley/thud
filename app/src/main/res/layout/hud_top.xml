@@ -199,10 +199,12 @@
                 style="@style/HudText.Value" />
 
             <TextView
+                android:id="@+id/tvTelemetryStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:visibility="invisible"
-                android:text="@string/unit_km"
+                android:text="@string/hud_telemetry_stale"
+                android:textColor="@color/hud_telemetry_warning"
                 style="@style/HudText.Unit" />
         </LinearLayout>
 
