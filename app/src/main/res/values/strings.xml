@@ -16,6 +16,13 @@
     <string name="settings_incline_power_coefficient_label">Incline Power Coefficient (0 = none, 1 = full)</string>
     <string name="btn_cancel">Cancel</string>
     <string name="btn_save">Save</string>
+    <string name="settings_input_error_blank">Enter a number</string>
+    <string name="settings_input_error_numeric">Enter a valid number</string>
+    <string name="settings_input_error_finite">Enter a finite number</string>
+    <string name="settings_input_error_range">Must be %1$s to %2$s</string>
+    <string name="settings_input_error_integer">Enter a whole number</string>
+    <string name="settings_input_error_odd">Enter an odd number from 3 to 21</string>
+    <string name="settings_save_blocked">Fix the highlighted settings before saving</string>
 
     <!-- Settings Tabs -->
     <string name="settings_tab_dynamics">Dynamics</string>

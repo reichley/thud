@@ -90,6 +90,11 @@
     <dimen name="settings_profile_input_width">125dp</dimen>
     <dimen name="settings_profile_input_height">60dp</dimen>
     <dimen name="settings_profile_input_text_size">20sp</dimen>
+    <!-- Compact Settings number fields and dropdowns on dense tabs. -->
+    <dimen name="settings_compact_input_width">110dp</dimen>
+    <dimen name="settings_compact_input_height">40dp</dimen>
+    <dimen name="settings_compact_input_text_size">16sp</dimen>
+    <dimen name="settings_input_error_size">11sp</dimen>
 
     <!-- ==================== Workout Panel ==================== -->
 
