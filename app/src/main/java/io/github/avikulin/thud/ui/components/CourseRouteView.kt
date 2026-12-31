@@ -36,6 +36,7 @@ class CourseRouteView @JvmOverloads constructor(
 
     private var track: CourseGeometry.CourseTrack? = null
     private var distanceM: Double = 0.0
+    private var completedRanges: List<ClosedFloatingPointRange<Double>> = emptyList()
     private var topoEnabled: Boolean = true
 
     private val tileLoader = CourseTileLoader(context.applicationContext)
@@ -57,10 +58,15 @@ class CourseRouteView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setCourse(track: CourseGeometry.CourseTrack?, distanceM: Double) {
+    fun setCourse(
+        track: CourseGeometry.CourseTrack?,
+        distanceM: Double,
+        completedRanges: List<ClosedFloatingPointRange<Double>> = emptyList()
+    ) {
         val trackChanged = trackKey(track) != trackKey(this.track)
         this.track = track
         this.distanceM = distanceM
+        this.completedRanges = completedRanges
         if (trackChanged) {
             requestTiles()
         }
@@ -95,7 +101,8 @@ class CourseRouteView @JvmOverloads constructor(
             track = current,
             distanceM = distanceM,
             coverage = if (tiles.isNotEmpty()) coverage else null,
-            tileBitmaps = tiles
+            tileBitmaps = tiles,
+            completedRanges = completedRanges
         )
     }
 

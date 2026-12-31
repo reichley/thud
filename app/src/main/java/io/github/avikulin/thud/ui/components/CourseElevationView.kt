@@ -54,6 +54,7 @@ class CourseElevationView @JvmOverloads constructor(
 
     private var track: CourseGeometry.CourseTrack? = null
     private var distanceM: Double = 0.0
+    private var completedRanges: List<ClosedFloatingPointRange<Double>> = emptyList()
     private var seeking = false
     private val fillPath = Path()
     private val linePath = Path()
@@ -63,9 +64,14 @@ class CourseElevationView @JvmOverloads constructor(
         isClickable = true
     }
 
-    fun setCourse(track: CourseGeometry.CourseTrack?, distanceM: Double) {
+    fun setCourse(
+        track: CourseGeometry.CourseTrack?,
+        distanceM: Double,
+        completedRanges: List<ClosedFloatingPointRange<Double>> = emptyList()
+    ) {
         this.track = track
         this.distanceM = distanceM
+        this.completedRanges = completedRanges
         invalidate()
     }
 
@@ -132,10 +138,13 @@ class CourseElevationView @JvmOverloads constructor(
         fun xAt(d: Double) = pad + (d / total).toFloat() * plotW
         fun yAt(ele: Double) = pad + plotH - ((ele - minEle) / span).toFloat() * plotH
 
-        fun buildFill(untilM: Double, path: Path) {
+        fun buildFill(fromM: Double, untilM: Double, path: Path) {
             path.reset()
-            path.moveTo(xAt(0.0), pad + plotH)
+            path.moveTo(xAt(fromM), pad + plotH)
+            val start = CourseGeometry.interpolate(current, fromM)
+            path.lineTo(xAt(fromM), yAt(start.elevationM))
             for (p in current.points) {
+                if (p.distanceM <= fromM) continue
                 if (p.distanceM > untilM) break
                 path.lineTo(xAt(p.distanceM), yAt(p.smoothedElevationM))
             }
@@ -145,11 +154,17 @@ class CourseElevationView @JvmOverloads constructor(
             path.close()
         }
 
-        buildFill(current.totalDistanceM, fillPath)
+        buildFill(0.0, current.totalDistanceM, fillPath)
         canvas.drawPath(fillPath, remainingFill)
         val progress = distanceM.coerceIn(0.0, current.totalDistanceM)
-        buildFill(progress, fillPath)
-        canvas.drawPath(fillPath, completedFill)
+        for (range in completedRanges) {
+            val fromM = range.start.coerceIn(0.0, current.totalDistanceM)
+            val toM = range.endInclusive.coerceIn(0.0, current.totalDistanceM)
+            if (toM > fromM) {
+                buildFill(fromM, toM, fillPath)
+                canvas.drawPath(fillPath, completedFill)
+            }
+        }
 
         linePath.reset()
         current.points.forEachIndexed { index, p ->
