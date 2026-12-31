@@ -53,6 +53,12 @@ class WorkoutEngineManager(
     var listener: Listener? = null
     var chartManager: ChartManager? = null
 
+    // Engine belt commands share one background queue so auto-adjust cannot
+    // block the HUD thread or land after a newer command.
+    private val beltCommands = SerialBeltCommandRunner(scope) { error ->
+        Log.e(TAG, "Belt command failed: ${error.message}", error)
+    }
+
     private var workoutEngine: WorkoutExecutionEngine? = null
     private val repository: WorkoutRepository by lazy {
         val database = TreadmillHudDatabase.getActiveInstance(context)
@@ -535,7 +541,7 @@ class WorkoutEngineManager(
      * Apply step targets to treadmill.
      */
     fun applyStepTargets(paceKph: Double, inclinePercent: Double) {
-        scope.launch(Dispatchers.IO) {
+        beltCommands.submit(BeltCommandKind.COMPOUND) {
             listener?.onSetTreadmillSpeed(paceKph)
             listener?.onSetTreadmillIncline(inclinePercent)
         }
@@ -637,7 +643,7 @@ class WorkoutEngineManager(
             is WorkoutEvent.WorkoutResumed -> {
                 Log.d(TAG, "Workout resumed: ${event.step.displayName}, effective pace=${event.effectivePaceKph}, incline=${event.effectiveInclinePercent}")
                 // Wait for belt to be ready before applying targets (belt may still be accelerating)
-                scope.launch(Dispatchers.IO) {
+                beltCommands.submit(BeltCommandKind.COMPOUND) {
                     waitForBeltReady()
                     listener?.onSetTreadmillSpeed(event.effectivePaceKph)
                     listener?.onSetTreadmillIncline(event.effectiveInclinePercent)
@@ -651,12 +657,16 @@ class WorkoutEngineManager(
             is WorkoutEvent.SpeedAdjusted -> {
                 // Apply speed adjustment through listener (which handles paceCoefficient conversion)
                 Log.d(TAG, "Speed adjusted: ${event.newSpeedKph} kph (${event.reason})")
-                listener?.onSetTreadmillSpeed(event.newSpeedKph)
+                beltCommands.submit(BeltCommandKind.SPEED) {
+                    listener?.onSetTreadmillSpeed(event.newSpeedKph)
+                }
             }
             is WorkoutEvent.InclineAdjusted -> {
                 // Apply incline adjustment through listener
                 Log.d(TAG, "Incline adjusted: ${event.newInclinePercent}% (${event.reason})")
-                listener?.onSetTreadmillIncline(event.newInclinePercent)
+                beltCommands.submit(BeltCommandKind.INCLINE) {
+                    listener?.onSetTreadmillIncline(event.newInclinePercent)
+                }
             }
             is WorkoutEvent.HrOutOfRange -> {
                 Log.d(TAG, "HR out of range: ${event.currentHr} (target: ${event.targetMin}-${event.targetMax})")

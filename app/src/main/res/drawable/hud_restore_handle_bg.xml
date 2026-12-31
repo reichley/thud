@@ -1,0 +1,8 @@
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/overlay_glass_fill" />
+    <stroke
+        android:width="@dimen/service_button_border_width"
+        android:color="@color/overlay_glass_border" />
+    <corners android:radius="@dimen/hud_restore_handle_corner_radius" />
+</shape>

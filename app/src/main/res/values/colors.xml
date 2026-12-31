@@ -170,6 +170,7 @@
     <color name="spinner_button_text">#FFFFFF</color>
     <color name="spinner_value_background">#333355</color>
     <color name="spinner_value_text">#FFFFFF</color>
+    <color name="typed_entry_error">#FF6666</color>
 
     <!-- ==================== Inline Step Editor Colors ==================== -->
 
@@ -236,5 +237,6 @@
     <color name="delete_button_bg">#CC2222</color>
     <color name="delete_button_text">#FFFFFF</color>
     <color name="settings_section_header">#AAAAC8</color>
+    <color name="settings_input_error">#FF6666</color>
     <color name="pin_dialog_background">#F8222240</color>
 </resources>
