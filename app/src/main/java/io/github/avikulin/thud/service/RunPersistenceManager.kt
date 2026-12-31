@@ -27,6 +27,7 @@ data class RecorderState(
     val isRecording: Boolean,
     val calculatedDistanceKm: Double,
     val calculatedElevationGainM: Double,
+    val calculatedElevationLossM: Double = 0.0,
     val calculatedCaloriesKcal: Double,
     val dataPoints: List<WorkoutDataPoint>,
     val pauseEvents: List<PauseEvent>,
@@ -238,6 +239,7 @@ class RunPersistenceManager(
             put("rec", state.isRecording)
             put("dist", state.calculatedDistanceKm)
             put("elev", state.calculatedElevationGainM)
+            put("eloss", state.calculatedElevationLossM)
             put("cal", state.calculatedCaloriesKcal)
             put("dp", serializeDataPoints(state.dataPoints))
             put("pe", serializePauseEvents(state.pauseEvents))
@@ -273,6 +275,7 @@ class RunPersistenceManager(
                     put("hr", dp.heartRateBpm)
                     put("di", dp.distanceKm)
                     put("ev", dp.elevationGainM)
+                    put("ed", dp.elevationLossM)
                     put("ca", dp.caloriesKcal)
                     put("pw", dp.powerWatts)
                     put("rp", dp.rawPowerWatts)
@@ -385,6 +388,7 @@ class RunPersistenceManager(
             isRecording = json.getBoolean("rec"),
             calculatedDistanceKm = json.getDouble("dist"),
             calculatedElevationGainM = json.getDouble("elev"),
+            calculatedElevationLossM = json.optDouble("eloss", 0.0),
             calculatedCaloriesKcal = json.getDouble("cal"),
             dataPoints = deserializeDataPoints(json.getJSONArray("dp")),
             pauseEvents = deserializePauseEvents(json.getJSONArray("pe")),
@@ -419,6 +423,7 @@ class RunPersistenceManager(
                 heartRateBpm = dp.getDouble("hr"),
                 distanceKm = dp.getDouble("di"),
                 elevationGainM = dp.getDouble("ev"),
+                elevationLossM = dp.optDouble("ed", 0.0),
                 caloriesKcal = dp.optDouble("ca", 0.0),
                 powerWatts = dp.optDouble("pw", 0.0),
                 rawPowerWatts = dp.optDouble("rp", 0.0),
