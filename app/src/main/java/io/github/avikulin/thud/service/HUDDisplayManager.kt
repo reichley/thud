@@ -839,22 +839,6 @@ class HUDDisplayManager(
     }
 
     /**
-     * Keep the screen on while the belt is running. Prevents BLE sensor drops from screen timeout.
-     */
-    fun setKeepScreenOn(keepOn: Boolean) {
-        val view = topView ?: return
-        mainHandler.post {
-            val params = view.layoutParams as WindowManager.LayoutParams
-            if (keepOn) {
-                params.flags = params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            } else {
-                params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
-            }
-            try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
-        }
-    }
-
-    /**
      * Clean up resources.
      */
     fun cleanup() {

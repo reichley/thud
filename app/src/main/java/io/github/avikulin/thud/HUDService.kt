@@ -42,6 +42,8 @@ import io.github.avikulin.thud.service.CoursePickerDialogManager
 import io.github.avikulin.thud.service.HUDDisplayManager
 import io.github.avikulin.thud.service.HudMinimizeController
 import io.github.avikulin.thud.service.HudRestoreHandleManager
+import io.github.avikulin.thud.service.KeepScreenOnManager
+import io.github.avikulin.thud.service.KeepScreenOnPolicy
 import io.github.avikulin.thud.service.HrSensorManager
 import io.github.avikulin.thud.service.OverlayHelper
 import io.github.avikulin.thud.service.BeltPhase
@@ -245,6 +247,7 @@ class HUDService : Service(),
     private lateinit var hudDisplayManager: HUDDisplayManager
     private lateinit var hudRestoreHandleManager: HudRestoreHandleManager
     private lateinit var hudMinimizeController: HudMinimizeController
+    private lateinit var keepScreenOnManager: KeepScreenOnManager
     private lateinit var chartManager: ChartManager
     private lateinit var courseModeManager: CourseModeManager
     private lateinit var coursePickerDialogManager: CoursePickerDialogManager
@@ -455,6 +458,7 @@ class HUDService : Service(),
             },
             onTimeout = { restoreFromMinimize() }
         )
+        keepScreenOnManager = KeepScreenOnManager(this, windowManager)
 
         chartManager = ChartManager(this, windowManager, state, workoutRecorder)
 
@@ -2862,8 +2866,9 @@ class HUDService : Service(),
             }
         }
 
-        // Keep screen on while belt is running — prevents BLE sensor drops from screen timeout
-        hudDisplayManager.setKeepScreenOn(workoutState == WorkoutState.WORKOUT_STATE_RUNNING)
+        // Keep screen on while belt is running — prevents BLE sensor drops from screen timeout.
+        // Owned by a dedicated overlay so hide-all / X / notification Hide cannot drop the flag.
+        keepScreenOnManager.setKeepScreenOn(KeepScreenOnPolicy.shouldKeepScreenOn(workoutState))
     }
 
     /**
@@ -4278,6 +4283,9 @@ class HUDService : Service(),
         clearMinimizeSession()
         if (::hudRestoreHandleManager.isInitialized) {
             hudRestoreHandleManager.cleanup()
+        }
+        if (::keepScreenOnManager.isInitialized) {
+            keepScreenOnManager.cleanup()
         }
         hudDisplayManager.cleanup()
         stopDirConServer()
