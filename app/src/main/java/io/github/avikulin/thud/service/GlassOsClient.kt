@@ -471,13 +471,12 @@ class GlassOsClient(
     fun setSpeed(kph: Double): Boolean {
         return try {
             val request = SpeedRequest.newBuilder().setKph(kph).build()
-            val result = speedBlockingStub?.setSpeed(request)
+            val result = speedBlockingStub?.let { GlassOsCommandDeadlines.apply(it) }?.setSpeed(request)
             val success = result?.hasSuccess() == true && result.success
             Log.d(TAG, "SetSpeed($kph): $success")
             success
         } catch (e: Exception) {
-            Log.e(TAG, "SetSpeed failed: ${e.message}")
-            listener?.onError("SetSpeed: ${e.message}")
+            logCommandFailure("SetSpeed", e)
             false
         }
     }
@@ -485,15 +484,23 @@ class GlassOsClient(
     fun setIncline(percent: Double): Boolean {
         return try {
             val request = InclineRequest.newBuilder().setPercent(percent).build()
-            val result = inclineBlockingStub?.setIncline(request)
+            val result = inclineBlockingStub?.let { GlassOsCommandDeadlines.apply(it) }?.setIncline(request)
             val success = result?.hasSuccess() == true && result.success
             Log.d(TAG, "SetIncline($percent): $success")
             success
         } catch (e: Exception) {
-            Log.e(TAG, "SetIncline failed: ${e.message}")
-            listener?.onError("SetIncline: ${e.message}")
+            logCommandFailure("SetIncline", e)
             false
         }
+    }
+
+    private fun logCommandFailure(command: String, error: Exception) {
+        if (GlassOsCommandDeadlines.isTimeout(error)) {
+            Log.e(TAG, "$command timed out after ${GlassOsCommandDeadlines.COMMAND_DEADLINE_SECONDS}s")
+        } else {
+            Log.e(TAG, "$command failed: ${error.message}")
+        }
+        listener?.onError("$command: ${error.message}")
     }
 
     fun getFanLevel(): Int {

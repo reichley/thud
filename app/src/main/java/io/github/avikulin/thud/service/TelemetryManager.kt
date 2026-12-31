@@ -205,27 +205,31 @@ class TelemetryManager(
     // to distinguish our own commands from physical button speed changes in onSpeedUpdate.
     @Volatile private var lastCommandedRawSpeed = 0.0
     private val fanCommandLock = Any()
+    // Serializes speed/incline RPCs so a slow command cannot overlap a newer one.
+    private val beltCommandLock = Any()
 
     /**
      * Set treadmill speed (adjusted speed, will be converted to treadmill speed).
      * Updates [ServiceStateHolder.targetAdjustedSpeedKph] for stable display/recording.
      */
     fun setTreadmillSpeed(adjustedKph: Double): Boolean {
-        val rawIncline = state.currentRawInclinePercent
-        val raw = state.adjustedToRawSpeed(adjustedKph, rawIncline)
-        val lo = minOf(state.minSpeedKph, state.maxSpeedKph)
-        val hi = maxOf(state.minSpeedKph, state.maxSpeedKph)
-        // In-range commands are unchanged. Out-of-range commands stay inside the console min/max.
-        val (adjusted, treadmillKph) = when {
-            raw < lo -> Pair(state.rawToAdjustedSpeed(lo, rawIncline), lo)
-            raw > hi -> Pair(state.rawToAdjustedSpeed(hi, rawIncline), hi)
-            else -> Pair(adjustedKph, raw)
+        synchronized(beltCommandLock) {
+            val rawIncline = state.currentRawInclinePercent
+            val raw = state.adjustedToRawSpeed(adjustedKph, rawIncline)
+            val lo = minOf(state.minSpeedKph, state.maxSpeedKph)
+            val hi = maxOf(state.minSpeedKph, state.maxSpeedKph)
+            // In-range commands are unchanged. Out-of-range commands stay inside the console min/max.
+            val (adjusted, treadmillKph) = when {
+                raw < lo -> Pair(state.rawToAdjustedSpeed(lo, rawIncline), lo)
+                raw > hi -> Pair(state.rawToAdjustedSpeed(hi, rawIncline), hi)
+                else -> Pair(adjustedKph, raw)
+            }
+            state.targetAdjustedSpeedKph = adjusted
+            lastCommandedRawSpeed = treadmillKph
+            val success = glassOsClient?.setSpeed(treadmillKph) ?: false
+            Log.d(TAG, "Set speed: $adjusted kph (adjusted) -> $treadmillKph kph (treadmill): $success")
+            return success
         }
-        state.targetAdjustedSpeedKph = adjusted
-        lastCommandedRawSpeed = treadmillKph
-        val success = glassOsClient?.setSpeed(treadmillKph) ?: false
-        Log.d(TAG, "Set speed: $adjusted kph (adjusted) -> $treadmillKph kph (treadmill): $success")
-        return success
     }
 
     /**
@@ -241,14 +245,16 @@ class TelemetryManager(
      * @param effectivePercent Incline to show and target. With adjustment 0 this is the console percent.
      */
     fun setTreadmillIncline(effectivePercent: Double): Boolean {
-        val rawMin = state.minInclinePercent + state.inclineAdjustment
-        val rawMax = state.maxInclinePercent + state.inclineAdjustment
-        val requested = InclineMapping.toConsole(effectivePercent, state.inclineAdjustment)
-        val newTreadmillPercent = InclineMapping.clampToConsole(requested, rawMin, rawMax)
-        val success = glassOsClient?.setIncline(newTreadmillPercent) ?: false
-        compensateSpeedForInclineChange(newTreadmillPercent)
-        Log.d(TAG, "Set incline: effective=$effectivePercent%, treadmill=$newTreadmillPercent%: $success")
-        return success
+        synchronized(beltCommandLock) {
+            val rawMin = state.minInclinePercent + state.inclineAdjustment
+            val rawMax = state.maxInclinePercent + state.inclineAdjustment
+            val requested = InclineMapping.toConsole(effectivePercent, state.inclineAdjustment)
+            val newTreadmillPercent = InclineMapping.clampToConsole(requested, rawMin, rawMax)
+            val success = glassOsClient?.setIncline(newTreadmillPercent) ?: false
+            compensateSpeedForInclineChange(newTreadmillPercent)
+            Log.d(TAG, "Set incline: effective=$effectivePercent%, treadmill=$newTreadmillPercent%: $success")
+            return success
+        }
     }
 
     /**
