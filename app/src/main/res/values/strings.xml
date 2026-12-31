@@ -566,6 +566,8 @@
 
     <!-- Pace progression -->
     <string name="step_pace_progression_arrow">></string>
+    <string name="step_pace_dropdown">Pace</string>
+    <string name="step_end_pace_dropdown">End pace</string>
 
     <!-- User Profiles -->
     <string name="toast_cannot_switch_during_run">Cannot switch profiles during an active run</string>
@@ -656,7 +658,6 @@
     <!-- Typed entry validation. Previous stored value is kept. -->
     <string name="typed_entry_blank">Enter a value</string>
     <string name="typed_entry_invalid">That value is not valid</string>
-    <string name="typed_entry_pace_range">Pace must stay inside the treadmill speed range</string>
     <string name="typed_entry_duration_range">Time must be between 0:10 and 2:00:00</string>
     <string name="typed_entry_distance_range">Distance must be between 30 m and 50 km</string>
     <string name="typed_entry_incline_range">Incline is outside the treadmill range</string>

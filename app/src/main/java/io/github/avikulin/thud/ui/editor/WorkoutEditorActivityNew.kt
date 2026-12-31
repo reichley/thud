@@ -89,8 +89,6 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
     private var userFtpWatts = 250
 
     // Treadmill capabilities (from GlassOS via SharedPreferences)
-    private var treadmillMinPaceSeconds = 180   // 3:00/km (20 kph default)
-    private var treadmillMaxPaceSeconds = 3600  // 60:00/km (1 kph default)
     private var treadmillMinIncline = SettingsManager.DEFAULT_TREADMILL_MIN_INCLINE
     private var treadmillMaxIncline = SettingsManager.DEFAULT_TREADMILL_MAX_INCLINE
     private var treadmillInclineStep = SettingsManager.DEFAULT_TREADMILL_INCLINE_STEP
@@ -132,12 +130,6 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
         powerZone5StartPercent = SettingsManager.getFloatOrInt(prefs, SettingsManager.PREF_POWER_ZONE5_START_PERCENT, SettingsManager.DEFAULT_POWER_ZONE5_START_PERCENT)
 
         // Treadmill capabilities (populated by HUDService from GlassOS)
-        val minSpeedKph = prefs.getFloat(SettingsManager.PREF_TREADMILL_MIN_SPEED_KPH,
-            SettingsManager.DEFAULT_TREADMILL_MIN_SPEED_KPH.toFloat()).toDouble()
-        val maxSpeedKph = prefs.getFloat(SettingsManager.PREF_TREADMILL_MAX_SPEED_KPH,
-            SettingsManager.DEFAULT_TREADMILL_MAX_SPEED_KPH.toFloat()).toDouble()
-        treadmillMinPaceSeconds = PaceConverter.speedToPaceSeconds(maxSpeedKph)
-        treadmillMaxPaceSeconds = PaceConverter.speedToPaceSeconds(minSpeedKph)
         treadmillMinIncline = prefs.getFloat(SettingsManager.PREF_TREADMILL_MIN_INCLINE,
             SettingsManager.DEFAULT_TREADMILL_MIN_INCLINE.toFloat()).toDouble()
         treadmillMaxIncline = prefs.getFloat(SettingsManager.PREF_TREADMILL_MAX_INCLINE,
@@ -244,8 +236,6 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
             userLthrBpm = this@WorkoutEditorActivityNew.userLthrBpm
             userFtpWatts = this@WorkoutEditorActivityNew.userFtpWatts
             // Treadmill capabilities from GlassOS
-            treadmillMinPaceSeconds = this@WorkoutEditorActivityNew.treadmillMinPaceSeconds
-            treadmillMaxPaceSeconds = this@WorkoutEditorActivityNew.treadmillMaxPaceSeconds
             treadmillMinIncline = this@WorkoutEditorActivityNew.treadmillMinIncline
             treadmillMaxIncline = this@WorkoutEditorActivityNew.treadmillMaxIncline
             treadmillInclineStep = this@WorkoutEditorActivityNew.treadmillInclineStep
@@ -544,19 +534,6 @@ class WorkoutEditorActivityNew : AppCompatActivity() {
         Units.current = loaded
         if (loaded == appliedUnitSystem) return
         appliedUnitSystem = loaded
-
-        val minSpeedKph = prefs.getFloat(
-            SettingsManager.PREF_TREADMILL_MIN_SPEED_KPH,
-            SettingsManager.DEFAULT_TREADMILL_MIN_SPEED_KPH.toFloat()
-        ).toDouble()
-        val maxSpeedKph = prefs.getFloat(
-            SettingsManager.PREF_TREADMILL_MAX_SPEED_KPH,
-            SettingsManager.DEFAULT_TREADMILL_MAX_SPEED_KPH.toFloat()
-        ).toDouble()
-        treadmillMinPaceSeconds = PaceConverter.speedToPaceSeconds(maxSpeedKph)
-        treadmillMaxPaceSeconds = PaceConverter.speedToPaceSeconds(minSpeedKph)
-        stepAdapter.treadmillMinPaceSeconds = treadmillMinPaceSeconds
-        stepAdapter.treadmillMaxPaceSeconds = treadmillMaxPaceSeconds
         stepAdapter.notifyDataSetChanged()
         workoutListAdapter.notifyDataSetChanged()
         updateSummary(viewModel.summary.value)
