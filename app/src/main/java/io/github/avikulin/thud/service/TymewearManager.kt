@@ -38,9 +38,6 @@ class TymewearManager(
         const val METRIC_BREATH_RATE = "breath_rate"
         const val METRIC_TIDAL_VOLUME = "tidal_volume"
         const val METRIC_MINUTE_VENTILATION = "minute_ventilation"
-
-        private const val MAX_RECONNECT_ATTEMPTS = 3
-        private val RECONNECT_DELAYS = longArrayOf(5000, 10000, 20000)
     }
 
     interface Listener {
@@ -59,8 +56,13 @@ class TymewearManager(
     private val breathTracker = TymewearProtocol.BreathTracker()
 
     private var intentionalDisconnect = false
-    private var reconnectAttempt = 0
-    private var reconnectRunnable: Runnable? = null
+    private val reconnectController = BleReconnectController(
+        poster = BleReconnectController.handlerPoster(handler),
+        canRetry = { canRetryReconnect() },
+        reconnect = { reconnectSavedTymewear() }
+    )
+
+    val isReconnecting: Boolean get() = reconnectController.isReconnecting
 
     /** Bumped on every connect/disconnect so a late callback from an old GATT is ignored. */
     private var connectionGeneration = 0
@@ -119,7 +121,7 @@ class TymewearManager(
     @SuppressLint("MissingPermission")
     fun connectToDevice(device: BluetoothDevice) {
         Log.d(TAG, "Connecting to ${device.name} (${device.address})")
-        cancelPendingReconnect()
+        reconnectController.onConnectStarted()
         intentionalDisconnect = false
         connectionGeneration++
         val generation = connectionGeneration
@@ -137,6 +139,11 @@ class TymewearManager(
             GattCallback(generation),
             BluetoothDevice.TRANSPORT_LE
         )
+        if (bluetoothGatt == null) {
+            Log.e(TAG, "connectGatt returned null")
+            reconnectController.onConnectFailed()
+            scheduleReconnect()
+        }
     }
 
     /**
@@ -147,7 +154,7 @@ class TymewearManager(
     fun disconnect() {
         Log.d(TAG, "Disconnecting Tymewear")
         intentionalDisconnect = true
-        cancelPendingReconnect()
+        reconnectController.stop()
         connectionGeneration++
 
         val gatt = bluetoothGatt
@@ -176,9 +183,11 @@ class TymewearManager(
     }
 
     fun forgetDevice(mac: String) {
-        if (connectedDevice?.address == mac) {
+        if (connectedDevice?.address == mac || reconnectController.isReconnecting) {
             disconnect()
             lastDataTimestampMs = 0L
+        } else {
+            reconnectController.stop()
         }
         val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         SavedBluetoothDevices.remove(prefs, mac)
@@ -187,17 +196,25 @@ class TymewearManager(
 
     @SuppressLint("MissingPermission")
     fun connectToDeviceByMac(mac: String): Boolean {
-        if (bluetoothAdapter == null) return false
+        if (bluetoothAdapter == null) {
+            reconnectController.onConnectFailed()
+            scheduleReconnect()
+            return false
+        }
         return try {
             val device = bluetoothAdapter?.getRemoteDevice(mac)
             if (device != null) {
                 connectToDevice(device)
                 true
             } else {
+                reconnectController.onConnectFailed()
+                scheduleReconnect()
                 false
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to connect to $mac: ${e.message}")
+            reconnectController.onConnectFailed()
+            scheduleReconnect()
             false
         }
     }
@@ -249,7 +266,7 @@ class TymewearManager(
 
     @SuppressLint("MissingPermission")
     fun cleanup() {
-        cancelPendingReconnect()
+        reconnectController.stop()
         disconnect()
         handler.removeCallbacksAndMessages(null)
     }
@@ -262,27 +279,34 @@ class TymewearManager(
     }
 
     private fun scheduleReconnect() {
-        if (reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
-            Log.w(TAG, "Max reconnect attempts ($MAX_RECONNECT_ATTEMPTS) reached")
-            reconnectAttempt = 0
-            return
-        }
-        val delay = RECONNECT_DELAYS[reconnectAttempt]
-        Log.d(TAG, "Scheduling Tymewear reconnect ${reconnectAttempt + 1}/$MAX_RECONNECT_ATTEMPTS in ${delay}ms")
-        reconnectAttempt++
-        val runnable = Runnable {
-            if (!state.isRunning || intentionalDisconnect) return@Runnable
-            Log.d(TAG, "Attempting Tymewear auto-reconnect")
-            autoConnect()
-        }
-        reconnectRunnable = runnable
-        handler.postDelayed(runnable, delay)
+        reconnectController.schedule()
     }
 
-    private fun cancelPendingReconnect() {
-        reconnectRunnable?.let { handler.removeCallbacks(it) }
-        reconnectRunnable = null
-        reconnectAttempt = 0
+    private fun reconnectSavedTymewear() {
+        if (state.tymeConnected) {
+            reconnectController.onConnected()
+            return
+        }
+        if (bluetoothGatt != null) {
+            Log.d(TAG, "Skipping Tymewear reconnect; GATT already active")
+            return
+        }
+        Log.d(TAG, "Attempting Tymewear auto-reconnect")
+        autoConnect()
+        if (bluetoothGatt == null && !state.tymeConnected) {
+            reconnectController.onConnectFailed()
+            scheduleReconnect()
+        }
+    }
+
+    private fun canRetryReconnect(): Boolean {
+        val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val stillSelected = SavedBluetoothDevices.getByType(prefs, SensorDeviceType.BREATHING).isNotEmpty()
+        return BleReconnectPolicy.shouldRetry(
+            serviceRunning = state.isRunning,
+            deviceStillSelected = stillSelected,
+            userStopped = intentionalDisconnect
+        )
     }
 
     private inner class GattCallback(val generation: Int) : BluetoothGattCallback() {
@@ -313,7 +337,7 @@ class TymewearManager(
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     Log.d(TAG, "Connected to GATT server")
-                    reconnectAttempt = 0
+                    reconnectController.onConnected()
                     intentionalDisconnect = false
                     val deviceName = resolveDeviceName(gatt)
                     state.tymeDeviceName = deviceName
@@ -340,10 +364,11 @@ class TymewearManager(
                     state.tymeConnected = false
                     state.tymeBatteryPercent = -1
                     handler.post {
-                        listener?.onTymewearDisconnected()
-                        if (!wasIntentional && state.isRunning && isCurrent()) {
+                        reconnectController.onConnectFailed()
+                        if (!wasIntentional && isCurrent()) {
                             scheduleReconnect()
                         }
+                        listener?.onTymewearDisconnected()
                     }
                 }
             }

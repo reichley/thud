@@ -36,8 +36,6 @@ class HrSensorManager(
     companion object {
         private const val TAG = "HrSensorManager"
         private const val SCAN_TIMEOUT_MS = 30000L
-        private const val MAX_RECONNECT_ATTEMPTS = 3
-        private val RECONNECT_DELAYS = longArrayOf(5000, 10000, 20000)
 
         // BLE Service UUID - Heart Rate Service
         val HEART_RATE_SERVICE: UUID = UUID.fromString("0000180d-0000-1000-8000-00805f9b34fb")
@@ -75,8 +73,7 @@ class HrSensorManager(
     // GATT objects awaiting STATE_CONNECTED callback — NOT yet "connected" for isConnected() purposes
     private val pendingGatts = ConcurrentHashMap<String, Pair<BluetoothDevice, BluetoothGatt>>()
     private val intentionalDisconnects = ConcurrentHashMap.newKeySet<String>()
-    private val reconnectAttempts = ConcurrentHashMap<String, Int>()
-    private val reconnectRunnables = ConcurrentHashMap<String, Runnable?>()
+    private val reconnectControllers = ConcurrentHashMap<String, BleReconnectController>()
 
     // Per-sensor RR interval capability (set on first notification with bit 4 set)
     private val rrCapableSensors: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -114,6 +111,12 @@ class HrSensorManager(
 
     /** Returns true if the given MAC is currently connected. */
     fun isConnected(mac: String): Boolean = connections.containsKey(mac)
+
+    /** Returns true if this MAC is waiting on, or attempting, an automatic reconnect. */
+    fun isReconnecting(mac: String): Boolean = reconnectControllers[mac]?.isReconnecting == true
+
+    /** Returns true if any HR sensor is automatically reconnecting. */
+    fun isAnyReconnecting(): Boolean = reconnectControllers.values.any { it.isReconnecting }
 
     /** Returns battery level [0-100] for the given MAC, or -1 if not available. */
     fun getBatteryLevel(mac: String): Int = connections[mac]?.batteryLevel ?: -1
@@ -430,12 +433,21 @@ class HrSensorManager(
 
         statusText?.text = service.getString(R.string.hr_device_connecting)
 
+        intentionalDisconnects.remove(mac)
+        reconnectController(mac).onConnectStarted()
+
         // Close any existing connection or pending attempt for this MAC
         connections.remove(mac)?.gatt?.close()
         pendingGatts.remove(mac)?.second?.close()
 
         val callback = HrGattCallback(mac)
         val gatt = device.connectGatt(service, false, callback, BluetoothDevice.TRANSPORT_LE)
+        if (gatt == null) {
+            Log.e(TAG, "[$mac] connectGatt returned null")
+            reconnectController(mac).onConnectFailed()
+            scheduleReconnect(mac)
+            return
+        }
         // Store as pending — only moved to connections when STATE_CONNECTED callback fires
         pendingGatts[mac] = Pair(device, gatt)
     }
@@ -447,7 +459,7 @@ class HrSensorManager(
     fun disconnect(mac: String) {
         Log.d(TAG, "Disconnecting HR sensor $mac")
         intentionalDisconnects.add(mac)
-        cancelPendingReconnect(mac)
+        reconnectController(mac).stop()
         rrCapableSensors.remove(mac)
 
         val conn = connections.remove(mac)
@@ -464,8 +476,14 @@ class HrSensorManager(
      */
     fun disconnectAll() {
         Log.d(TAG, "Disconnecting all HR sensors")
-        val allMacs = (connections.keys + pendingGatts.keys).toSet()
-        allMacs.forEach { disconnect(it) }
+        val allMacs = (connections.keys + pendingGatts.keys + reconnectControllers.keys).toSet()
+        allMacs.forEach { mac ->
+            intentionalDisconnects.add(mac)
+            reconnectControllers[mac]?.stop()
+            if (connections.containsKey(mac) || pendingGatts.containsKey(mac)) {
+                disconnect(mac)
+            }
+        }
     }
 
     private fun showConnectedState() {
@@ -506,7 +524,7 @@ class HrSensorManager(
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     Log.d(TAG, "[$mac] Connected to GATT server")
-                    reconnectAttempts[mac] = 0
+                    reconnectController(mac).onConnected()
                     intentionalDisconnects.remove(mac)
 
                     // Promote from pending to connected — isConnected() now returns true
@@ -543,14 +561,15 @@ class HrSensorManager(
                     gatt.close()
 
                     handler.post {
+                        reconnectController(mac).onConnectFailed()
+                        if (!wasIntentional) {
+                            scheduleReconnect(mac)
+                        }
+
                         listener?.onHrSensorDisconnected(mac, deviceName)
 
                         if (dialogView != null) {
                             updateDialogForDisconnected()
-                        }
-
-                        if (!wasIntentional && state.isRunning) {
-                            scheduleReconnect(mac)
                         }
                     }
                 }
@@ -742,30 +761,41 @@ class HrSensorManager(
     }
 
     /**
-     * Schedule a reconnect for a specific MAC with exponential backoff.
+     * Schedule a reconnect for a specific MAC with capped exponential backoff.
+     * Keeps retrying while the service is alive and the sensor is still saved.
      */
     private fun scheduleReconnect(mac: String) {
-        val attempt = reconnectAttempts.getOrDefault(mac, 0)
-        if (attempt >= MAX_RECONNECT_ATTEMPTS) {
-            Log.w(TAG, "[$mac] Max reconnect attempts reached, giving up")
-            reconnectAttempts.remove(mac)
-            return
-        }
-        val delay = RECONNECT_DELAYS[attempt]
-        Log.d(TAG, "[$mac] Scheduling reconnect attempt ${attempt + 1}/$MAX_RECONNECT_ATTEMPTS in ${delay}ms")
-        reconnectAttempts[mac] = attempt + 1
-        val runnable = Runnable {
-            if (!state.isRunning || intentionalDisconnects.contains(mac)) return@Runnable
-            Log.d(TAG, "[$mac] Attempting auto-reconnect")
-            connectToDeviceByMac(mac)
-        }
-        reconnectRunnables[mac] = runnable
-        handler.postDelayed(runnable, delay)
+        reconnectController(mac).schedule()
     }
 
-    private fun cancelPendingReconnect(mac: String) {
-        reconnectRunnables.remove(mac)?.let { handler.removeCallbacks(it) }
-        reconnectAttempts.remove(mac)
+    private fun reconnectController(mac: String): BleReconnectController {
+        return reconnectControllers.getOrPut(mac) {
+            BleReconnectController(
+                poster = BleReconnectController.handlerPoster(handler),
+                canRetry = { canRetryReconnect(mac) },
+                reconnect = {
+                    if (connections.containsKey(mac)) {
+                        reconnectController(mac).onConnected()
+                        return@BleReconnectController
+                    }
+                    if (pendingGatts.containsKey(mac)) {
+                        Log.d(TAG, "[$mac] Skipping reconnect; GATT already active")
+                        return@BleReconnectController
+                    }
+                    Log.d(TAG, "[$mac] Attempting auto-reconnect")
+                    connectToDeviceByMac(mac)
+                }
+            )
+        }
+    }
+
+    private fun canRetryReconnect(mac: String): Boolean {
+        val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        return BleReconnectPolicy.shouldRetry(
+            serviceRunning = state.isRunning,
+            deviceStillSelected = SavedBluetoothDevices.isSaved(prefs, mac),
+            userStopped = intentionalDisconnects.contains(mac)
+        )
     }
 
     /**
@@ -773,9 +803,8 @@ class HrSensorManager(
      */
     @SuppressLint("MissingPermission")
     fun cleanup() {
-        reconnectRunnables.values.forEach { it?.let { r -> handler.removeCallbacks(r) } }
-        reconnectRunnables.clear()
-        reconnectAttempts.clear()
+        reconnectControllers.values.forEach { it.stop() }
+        reconnectControllers.clear()
         stopScan()
         removeDialog()
         connections.values.forEach { it.gatt.close() }
@@ -791,11 +820,13 @@ class HrSensorManager(
     fun forgetDevice(mac: String) {
         val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
 
+        reconnectController(mac).stop()
         if (connections.containsKey(mac) || pendingGatts.containsKey(mac)) {
             disconnect(mac)
         }
 
         SavedBluetoothDevices.remove(prefs, mac)
+        reconnectControllers.remove(mac)
         Log.d(TAG, "HR device forgotten: $mac")
     }
 
@@ -837,14 +868,23 @@ class HrSensorManager(
      */
     @SuppressLint("MissingPermission")
     fun connectToDeviceByMac(mac: String) {
-        if (bluetoothAdapter == null) return
+        if (bluetoothAdapter == null) {
+            reconnectController(mac).onConnectFailed()
+            scheduleReconnect(mac)
+            return
+        }
         try {
             val device = bluetoothAdapter?.getRemoteDevice(mac)
             if (device != null) {
                 connectToDevice(device)
+            } else {
+                reconnectController(mac).onConnectFailed()
+                scheduleReconnect(mac)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to connect to $mac: ${e.message}")
+            reconnectController(mac).onConnectFailed()
+            scheduleReconnect(mac)
         }
     }
 

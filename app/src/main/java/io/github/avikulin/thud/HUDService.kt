@@ -1500,7 +1500,7 @@ class HUDService : Service(),
         hudDisplayManager.showHud()
         // Restore subtitles in case sensors connected before the HUD was inflated
         hudDisplayManager.updateHrSubtitle(activeHrSubtitleLabel())
-        hudDisplayManager.updateHrSensorStatus(state.hrSensorConnected)
+        hudDisplayManager.updateHrSensorStatus(state.hrSensorConnected, hrSensorManager.isAnyReconnecting())
         hudDisplayManager.updateDfaSubtitle(activeDfaSubtitleLabel())
         hudDisplayManager.updateDfaSensorStatus(hrSensorManager.getRrCapableMacs().isNotEmpty())
         hudDisplayManager.updateUserButton(ProfileManager.getActiveProfile(applicationContext).name)
@@ -2719,10 +2719,10 @@ class HUDService : Service(),
         )
 
         // Update sensor connection status displays
-        hudDisplayManager.updateHrSensorStatus(state.hrSensorConnected)
+        hudDisplayManager.updateHrSensorStatus(state.hrSensorConnected, hrSensorManager.isAnyReconnecting())
         hudDisplayManager.updateDfaSensorStatus(hrSensorManager.getRrCapableMacs().isNotEmpty())
-        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected)
-        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected)
+        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected, strydManager.isReconnecting)
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected, tymewearManager.isReconnecting)
 
         // Update training metrics (throttled to every 5 seconds)
         updateTrainingMetricsIfNeeded()
@@ -3011,8 +3011,8 @@ class HUDService : Service(),
     override fun onSettingsSaved() {
         hudDisplayManager.applyOptionalHudButtonVisibility()
         hudDisplayManager.refreshHudDisplay()
-        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected)
-        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected)
+        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), state.strydConnected, strydManager.isReconnecting)
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), state.tymeConnected, tymewearManager.isReconnecting)
         chartManager.invalidateChart()
         workoutPanelManager.invalidatePanel()
         chartManager.updateHRZones()
@@ -3498,19 +3498,19 @@ class HUDService : Service(),
 
     override fun onStrydConnected(deviceName: String) {
         Log.d(TAG, "Stryd connected: $deviceName")
-        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), true)
+        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), true, false)
         bluetoothSensorDialogManager.updateStatus()
     }
 
     override fun onStrydDisconnected() {
         Log.d(TAG, "Stryd disconnected")
-        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), false)
+        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), false, strydManager.isReconnecting)
         bluetoothSensorDialogManager.updateStatus()
     }
 
     override fun onStrydData(power: Double, cadence: Int) {
         // State is already updated by StrydManager - update display immediately
-        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), true)
+        hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), true, false)
         // Feed power to workout engine for power-based auto-adjustments
         workoutEngineManager.onPowerUpdate(state.currentPowerWatts)
     }
@@ -3519,18 +3519,18 @@ class HUDService : Service(),
 
     override fun onTymewearConnected(deviceName: String) {
         Log.d(TAG, "Tymewear connected: $deviceName")
-        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), true)
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), true, false)
         bluetoothSensorDialogManager.updateStatus()
     }
 
     override fun onTymewearDisconnected() {
         Log.d(TAG, "Tymewear disconnected")
-        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), false)
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), false, tymewearManager.isReconnecting)
         bluetoothSensorDialogManager.updateStatus()
     }
 
     override fun onTymewearBreath(sample: io.github.avikulin.thud.util.TymewearProtocol.BreathSample) {
-        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), true)
+        hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), true, false)
         bluetoothSensorDialogManager.updateStatus()
     }
 
@@ -3547,7 +3547,7 @@ class HUDService : Service(),
             mac == state.savedPrimaryHrMac -> state.activePrimaryHrMac = mac
             state.activePrimaryHrMac.isEmpty() -> state.activePrimaryHrMac = mac
         }
-        hudDisplayManager.updateHrSensorStatus(true)
+        hudDisplayManager.updateHrSensorStatus(true, false)
         hudDisplayManager.updateHrSubtitle(activeHrSubtitleLabel())
         bluetoothSensorDialogManager.updateStatus()
     }
@@ -3586,8 +3586,12 @@ class HUDService : Service(),
                 hudDisplayManager.updateHeartRate(state.currentHeartRateBpm)
             }
         }
-        hudDisplayManager.updateHrSensorStatus(state.hrSensorConnected)
-        hudDisplayManager.updateHrSubtitle(activeHrSubtitleLabel())
+        hudDisplayManager.updateHrSensorStatus(state.hrSensorConnected, hrSensorManager.isAnyReconnecting())
+        if (!state.hrSensorConnected && hrSensorManager.isAnyReconnecting()) {
+            hudDisplayManager.updateHrSubtitle(getString(R.string.bt_status_reconnecting))
+        } else {
+            hudDisplayManager.updateHrSubtitle(activeHrSubtitleLabel())
+        }
         bluetoothSensorDialogManager.updateStatus()
         // Handle DFA sensor disconnect (clears calculator, falls back to next RR-capable)
         if (dfaCalculators.containsKey(mac) || state.dfaResults.containsKey(mac)) {
