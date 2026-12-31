@@ -1649,12 +1649,16 @@ class HUDService : Service(),
 
     // ==================== HUD Visibility ====================
 
-    private fun showHud() {
+    private fun showHud() = showHudPreservingSensors(preserveBluetoothSensors = false)
+
+    private fun showHudPreservingSensors(preserveBluetoothSensors: Boolean) {
         // Showing the HUD ends any temporary hide-all session.
         clearMinimizeSession()
 
-        maybeRequestBluetoothPermissions(showSensorDialog = false)
-        connectSavedBluetoothSensors()
+        if (!preserveBluetoothSensors) {
+            maybeRequestBluetoothPermissions(showSensorDialog = false)
+            connectSavedBluetoothSensors()
+        }
         hudDisplayManager.showHud()
         // Restore subtitles in case sensors connected before the HUD was inflated
         hudDisplayManager.updateHrSubtitle(activeHrSubtitleLabel())
@@ -1730,7 +1734,8 @@ class HUDService : Service(),
             savedHudVisible = true
             return
         }
-        showHud()
+        // Sensors kept running while the HUD was temporarily hidden.
+        showHudPreservingSensors(preserveBluetoothSensors = true)
     }
 
     private fun clearMinimizeSession() {
