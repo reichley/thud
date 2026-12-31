@@ -159,7 +159,7 @@ class CourseModeManager internal constructor(
      * profile database; only the previous selection is cleared.
      */
     fun startSessionWithNoCourse() {
-        unloadCourse()
+        unloadCourse(resetIncline = false)
     }
 
     suspend fun selectCourse(id: Long) {
@@ -203,7 +203,11 @@ class CourseModeManager internal constructor(
      * Otherwise the belt stays at its current incline.
      */
     fun unloadCourse() {
-        val resetInclineToFlat = ownsIncline() && isRunInProgress()
+        unloadCourse(resetIncline = true)
+    }
+
+    private fun unloadCourse(resetIncline: Boolean) {
+        val resetInclineToFlat = resetIncline && ownsIncline() && isRunInProgress()
         selectedCourseId = null
         prefs.edit().remove(SettingsManager.PREF_COURSE_SELECTED_ID).apply()
         loadedCourse = null
@@ -222,7 +226,7 @@ class CourseModeManager internal constructor(
      * Does not delete the saved course and does not command the belt.
      */
     fun unloadCourseAfterFinishedRun() {
-        unloadCourse()
+        unloadCourse(resetIncline = false)
     }
 
     /**

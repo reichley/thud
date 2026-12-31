@@ -110,7 +110,10 @@ class CourseModeManagerSessionTest {
                 inclineCommands.add(percent)
                 true
             },
-            getDistanceMeters = { runDistanceM }
+            getDistanceMeters = { runDistanceM },
+            // Production wiring reports a run in progress here; the session and
+            // finished-run unloads must still never command incline.
+            isRunInProgress = { true }
         )
     }
 
