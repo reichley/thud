@@ -133,18 +133,26 @@ class SerialBeltCommandRunnerTest {
         val attempts = AtomicInteger(0)
         val failures = AtomicInteger(0)
         val runner = SerialBeltCommandRunner(scope) { failures.incrementAndGet() }
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
         val done = CountDownLatch(1)
         val executed = Collections.synchronizedList(mutableListOf<String>())
 
         runner.submit(BeltCommandKind.SPEED) {
             attempts.incrementAndGet()
+            firstStarted.countDown()
+            releaseFirst.await(2, TimeUnit.SECONDS)
             throw IllegalStateException("GlassOS stalled")
         }
+        // Same-kind pending commands coalesce. Wait until the failing command is
+        // in flight so the later SPEED is queued behind it.
+        assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
         runner.submit(BeltCommandKind.SPEED) {
             executed.add("later")
             done.countDown()
         }
 
+        releaseFirst.countDown()
         assertTrue(done.await(2, TimeUnit.SECONDS))
         assertEquals(1, attempts.get())
         assertEquals(1, failures.get())
