@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import io.github.avikulin.thud.service.BluetoothPermissions
 
 /**
  * Launcher activity that shows the HUD.
@@ -35,7 +36,16 @@ class MainActivity : AppCompatActivity() {
     ) { isGranted ->
         // Start HUD regardless of notification permission result
         // The notification is nice-to-have but not required
-        showHudAndFinish()
+        checkBluetoothPermissionAndShow()
+    }
+
+    private val bluetoothPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        if (!BluetoothPermissions.hasScanAndConnect(this)) {
+            Toast.makeText(this, R.string.bluetooth_permission_denied, Toast.LENGTH_LONG).show()
+        }
+        showHudAndFinish(bluetoothPermissionHandled = true)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,12 +72,22 @@ class MainActivity : AppCompatActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             return
         }
-        showHudAndFinish()
+        checkBluetoothPermissionAndShow()
     }
 
-    private fun showHudAndFinish() {
+    private fun checkBluetoothPermissionAndShow() {
+        val missing = BluetoothPermissions.missingRuntimePermissions(this)
+        if (missing.isNotEmpty()) {
+            bluetoothPermissionLauncher.launch(missing)
+            return
+        }
+        showHudAndFinish(bluetoothPermissionHandled = true)
+    }
+
+    private fun showHudAndFinish(bluetoothPermissionHandled: Boolean) {
         val intent = Intent(this, HUDService::class.java).apply {
             action = HUDService.ACTION_SHOW_HUD
+            putExtra(HUDService.EXTRA_BLUETOOTH_PERMISSION_HANDLED, bluetoothPermissionHandled)
         }
         startForegroundService(intent)
         finish()

@@ -34,7 +34,9 @@ import io.github.avikulin.thud.domain.engine.ExecutionStep
 import io.github.avikulin.thud.domain.engine.MetricDataPoint
 import io.github.avikulin.thud.domain.engine.WorkoutExecutionState
 import io.github.avikulin.thud.domain.engine.WorkoutEvent
+import io.github.avikulin.thud.service.BluetoothPermissions
 import io.github.avikulin.thud.service.BluetoothSensorDialogManager
+import io.github.avikulin.thud.ui.BluetoothPermissionActivity
 import io.github.avikulin.thud.service.ChartManager
 import io.github.avikulin.thud.service.CourseMapSummaryDialogManager
 import io.github.avikulin.thud.service.CourseModeManager
@@ -152,6 +154,11 @@ class HUDService : Service(),
         // Profile switch action
         const val ACTION_SWITCH_PROFILE = "io.github.avikulin.thud.SWITCH_PROFILE"
         const val EXTRA_PROFILE_ID = "profile_id"
+
+        const val ACTION_BLUETOOTH_PERMISSION_RESULT = "io.github.avikulin.thud.BLUETOOTH_PERMISSION_RESULT"
+        const val EXTRA_BLUETOOTH_GRANTED = "bluetooth_granted"
+        const val EXTRA_BLUETOOTH_PERMISSION_HANDLED = "bluetooth_permission_handled"
+        const val EXTRA_SHOW_SENSOR_DIALOG = "show_sensor_dialog"
 
         // Fresh start carried across a profile-switch restart. The profile was
         // already confirmed, so the new service must not show the gate again.
@@ -320,14 +327,15 @@ class HUDService : Service(),
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     Log.d(TAG, "Screen on - reconnecting BLE sensors")
-                    hrSensorManager.autoConnect()
-                    strydManager.autoConnect()
-                    tymewearManager.autoConnect()
+                    connectSavedBluetoothSensors()
                 }
             }
         }
     }
     private var screenReceiverRegistered = false
+    /** Prompt for Nearby devices at most once per process unless the user opens the sensor dialog. */
+    private var bluetoothPermissionPrompted = false
+    private var bluetoothPermissionRequestInFlight = false
     private val persistRunnable = object : Runnable {
         override fun run() {
             persistCurrentRunState()
@@ -569,18 +577,16 @@ class HUDService : Service(),
         hrSensorManager = HrSensorManager(this, windowManager, state)
         hrSensorManager.listener = this
         hrSensorManager.initialize()
-        hrSensorManager.autoConnect()
 
         // Initialize Stryd foot pod manager
         strydManager = StrydManager(this, windowManager, serviceScope, state)
         strydManager.listener = this
         strydManager.initialize()
-        strydManager.autoConnect()
 
         tymewearManager = TymewearManager(this, state)
         tymewearManager.listener = this
         tymewearManager.initialize()
-        tymewearManager.autoConnect()
+        connectSavedBluetoothSensors()
 
         // Register screen state receiver to disconnect BLE when screen off (saves sensor battery)
         val screenFilter = IntentFilter().apply {
@@ -678,6 +684,9 @@ class HUDService : Service(),
                 if (pendingStart != null) {
                     authorizedPendingStart = pendingStart
                 }
+                if (intent.getBooleanExtra(EXTRA_BLUETOOTH_PERMISSION_HANDLED, false)) {
+                    bluetoothPermissionPrompted = true
+                }
                 if (pendingPinChallenge) {
                     Log.d(TAG, "PIN challenge required before showing HUD")
                     pendingPinChallenge = false
@@ -686,6 +695,23 @@ class HUDService : Service(),
                     Log.d(TAG, "Showing HUD")
                     showHud()
                     runAuthorizedStartIfReady()
+                }
+            }
+            ACTION_BLUETOOTH_PERMISSION_RESULT -> {
+                bluetoothPermissionRequestInFlight = false
+                bluetoothPermissionPrompted = true
+                val granted = intent.getBooleanExtra(EXTRA_BLUETOOTH_GRANTED, false)
+                if (granted) {
+                    Log.d(TAG, "Bluetooth permissions granted — connecting saved sensors")
+                    connectSavedBluetoothSensors()
+                    if (intent.getBooleanExtra(EXTRA_SHOW_SENSOR_DIALOG, false) &&
+                        ::bluetoothSensorDialogManager.isInitialized
+                    ) {
+                        bluetoothSensorDialogManager.showDialog()
+                    }
+                } else {
+                    Log.w(TAG, "Bluetooth permissions denied")
+                    Toast.makeText(this, R.string.bluetooth_permission_denied, Toast.LENGTH_LONG).show()
                 }
             }
             ACTION_HIDE_HUD -> {
@@ -1623,9 +1649,16 @@ class HUDService : Service(),
 
     // ==================== HUD Visibility ====================
 
-    private fun showHud() {
+    private fun showHud() = showHudPreservingSensors(preserveBluetoothSensors = false)
+
+    private fun showHudPreservingSensors(preserveBluetoothSensors: Boolean) {
         // Showing the HUD ends any temporary hide-all session.
         clearMinimizeSession()
+
+        if (!preserveBluetoothSensors) {
+            maybeRequestBluetoothPermissions(showSensorDialog = false)
+            connectSavedBluetoothSensors()
+        }
         hudDisplayManager.showHud()
         // Restore subtitles in case sensors connected before the HUD was inflated
         hudDisplayManager.updateHrSubtitle(activeHrSubtitleLabel())
@@ -1701,7 +1734,8 @@ class HUDService : Service(),
             savedHudVisible = true
             return
         }
-        showHud()
+        // Sensors kept running while the HUD was temporarily hidden.
+        showHudPreservingSensors(preserveBluetoothSensors = true)
     }
 
     private fun clearMinimizeSession() {
@@ -1711,6 +1745,40 @@ class HUDService : Service(),
         if (::hudRestoreHandleManager.isInitialized) {
             hudRestoreHandleManager.hide()
         }
+    }
+
+    private fun connectSavedBluetoothSensors() {
+        if (!::hrSensorManager.isInitialized ||
+            !::strydManager.isInitialized ||
+            !::tymewearManager.isInitialized
+        ) {
+            return
+        }
+        if (!BluetoothPermissions.hasScanAndConnect(this)) {
+            Log.w(TAG, "Skipping BLE auto-connect — Bluetooth permissions missing")
+            return
+        }
+        hrSensorManager.autoConnect()
+        strydManager.autoConnect()
+        tymewearManager.autoConnect()
+    }
+
+    private fun maybeRequestBluetoothPermissions(showSensorDialog: Boolean) {
+        if (BluetoothPermissions.hasScanAndConnect(this)) return
+        if (!showSensorDialog && bluetoothPermissionPrompted) return
+        if (bluetoothPermissionRequestInFlight) return
+        bluetoothPermissionPrompted = true
+        bluetoothPermissionRequestInFlight = true
+        BluetoothPermissionActivity.request(this, showSensorDialog)
+    }
+
+    private fun openBluetoothSensorDialog() {
+        if (!::bluetoothSensorDialogManager.isInitialized) return
+        if (!BluetoothPermissions.hasScanAndConnect(this)) {
+            maybeRequestBluetoothPermissions(showSensorDialog = true)
+            return
+        }
+        bluetoothSensorDialogManager.toggleDialog()
     }
 
     private fun openWorkoutLibrary() {
@@ -3366,7 +3434,7 @@ class HUDService : Service(),
             popupManager.showHrSensorPopup(hudDisplayManager.getHrBoxBounds())
         } else {
             // 0-1 sensors → show full BT dialog (existing behavior)
-            bluetoothSensorDialogManager.toggleDialog()
+            openBluetoothSensorDialog()
         }
     }
 
@@ -3383,7 +3451,7 @@ class HUDService : Service(),
         when {
             rrCapableCount == 0 -> {
                 // No RR-capable sensors → open BT dialog to connect one
-                bluetoothSensorDialogManager.toggleDialog()
+                openBluetoothSensorDialog()
             }
             rrCapableCount == 1 -> {
                 // Single RR sensor → auto-selected, no popup needed
@@ -3409,7 +3477,7 @@ class HUDService : Service(),
         } else {
             // Open unified Bluetooth sensors dialog when not connected
             strydManager.removeMetricSelector()
-            bluetoothSensorDialogManager.toggleDialog()
+            openBluetoothSensorDialog()
         }
     }
 
@@ -3424,7 +3492,7 @@ class HUDService : Service(),
             val metric = tymewearManager.cycleSelectedMetric()
             hudDisplayManager.updateBreathing(metric, true)
         } else {
-            bluetoothSensorDialogManager.toggleDialog()
+            openBluetoothSensorDialog()
         }
     }
 
@@ -3451,7 +3519,7 @@ class HUDService : Service(),
         hrSensorManager.removeDialog()
         strydManager.removeDialog()
         strydManager.removeMetricSelector()
-        bluetoothSensorDialogManager.toggleDialog()
+        openBluetoothSensorDialog()
     }
 
     override fun onRemoteClicked() {

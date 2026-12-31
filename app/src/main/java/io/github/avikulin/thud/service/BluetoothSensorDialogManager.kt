@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.R
 import io.github.avikulin.thud.util.TymewearProtocol
@@ -146,7 +147,11 @@ class BluetoothSensorDialogManager(
     private fun initializeBluetooth() {
         val bluetoothManager = service.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         bluetoothAdapter = bluetoothManager?.adapter
-        bluetoothLeScanner = bluetoothAdapter?.bluetoothLeScanner
+        bluetoothLeScanner = if (BluetoothPermissions.hasScanAndConnect(service)) {
+            bluetoothAdapter?.bluetoothLeScanner
+        } else {
+            null
+        }
     }
 
     /**
@@ -625,6 +630,14 @@ class BluetoothSensorDialogManager(
      */
     @SuppressLint("MissingPermission")
     private fun startScan() {
+        if (!BluetoothPermissions.hasScanAndConnect(service)) {
+            Log.w(TAG, "Missing Bluetooth permissions for unified scan")
+            Toast.makeText(service, R.string.bluetooth_permission_denied, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (bluetoothLeScanner == null) {
+            initializeBluetooth()
+        }
         if (isScanning || bluetoothLeScanner == null) return
 
         isScanning = true
@@ -647,7 +660,16 @@ class BluetoothSensorDialogManager(
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        bluetoothLeScanner?.startScan(scanFilters, scanSettings, scanCallback)
+        try {
+            bluetoothLeScanner?.startScan(scanFilters, scanSettings, scanCallback)
+        } catch (e: SecurityException) {
+            Log.e(TAG, "BLE scan rejected: ${e.message}")
+            isScanning = false
+            scanButton?.text = service.getString(R.string.btn_scan)
+            scanProgressBar?.visibility = View.GONE
+            Toast.makeText(service, R.string.bluetooth_permission_denied, Toast.LENGTH_LONG).show()
+            return
+        }
 
         // Auto-stop after timeout
         handler.postDelayed({
@@ -697,17 +719,18 @@ class BluetoothSensorDialogManager(
             // Skip if device is already saved (paired)
             val prefs = service.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
             if (SavedBluetoothDevices.isSaved(prefs, address)) {
-                Log.d(TAG, "Skipping already-saved device: ${device.name ?: "Unknown"} ($address)")
+                Log.d(TAG, "Skipping already-saved device: ${BluetoothPermissions.safeDeviceName(service, device, "Unknown")} ($address)")
                 return
             }
 
             // Tymewear is classified by its service UUID and/or a TYME- name, ahead of RSC.
             val serviceUuids = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
-            val advertisedName = device.name ?: result.scanRecord?.deviceName
+            val advertisedName = BluetoothPermissions.safeDeviceName(service, device, "").takeIf { it.isNotEmpty() }
+                ?: result.scanRecord?.deviceName
             val deviceType = BleSensorClassifier.classify(serviceUuids, advertisedName) ?: return
 
             discoveredDevices[address] = Pair(device, deviceType)
-            Log.d(TAG, "Discovered ${deviceType.name}: ${device.name ?: "Unknown"} ($address)")
+            Log.d(TAG, "Discovered ${deviceType.name}: ${BluetoothPermissions.safeDeviceName(service, device, "Unknown")} ($address)")
 
             // Add to UI on main thread
             handler.post {
@@ -750,7 +773,7 @@ class BluetoothSensorDialogManager(
         row.addView(typeIcon)
 
         // Device name and signal
-        val deviceName = device.name ?: "Unknown"
+        val deviceName = BluetoothPermissions.safeDeviceName(service, device, "Unknown")
         val nameLabel = TextView(service).apply {
             text = " $deviceName (${rssi}dBm)"
             setTextColor(ContextCompat.getColor(service, R.color.text_primary))
@@ -773,19 +796,25 @@ class BluetoothSensorDialogManager(
      */
     @SuppressLint("MissingPermission")
     private fun connectToDevice(device: BluetoothDevice, deviceType: SensorDeviceType) {
+        if (!BluetoothPermissions.hasScanAndConnect(service)) {
+            Log.w(TAG, "Missing Bluetooth permissions for connect")
+            Toast.makeText(service, R.string.bluetooth_permission_denied, Toast.LENGTH_LONG).show()
+            return
+        }
         stopScan()
 
+        val deviceName = BluetoothPermissions.safeDeviceName(service, device, device.address)
         when (deviceType) {
             SensorDeviceType.HR_SENSOR -> {
-                Log.d(TAG, "Connecting to HR sensor: ${device.name}")
+                Log.d(TAG, "Connecting to HR sensor: $deviceName")
                 hrSensorManager.connectToDevice(device)
             }
             SensorDeviceType.FOOT_POD -> {
-                Log.d(TAG, "Connecting to foot pod: ${device.name}")
+                Log.d(TAG, "Connecting to foot pod: $deviceName")
                 strydManager.connectToDevice(device)
             }
             SensorDeviceType.BREATHING -> {
-                Log.d(TAG, "Connecting to Tymewear: ${device.name}")
+                Log.d(TAG, "Connecting to Tymewear: $deviceName")
                 tymewearManager.connectToDevice(device)
             }
         }

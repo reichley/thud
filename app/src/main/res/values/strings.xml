@@ -188,6 +188,7 @@
 
     <!-- Permissions -->
     <string name="overlay_permission_required">Overlay permission required</string>
+    <string name="bluetooth_permission_denied">Bluetooth permission denied. Heart rate, foot pod, and breathing sensors stay disconnected until Nearby devices permission is granted. Open tHUD again or use the sensor dialog to retry. If Android no longer shows the prompt, grant Nearby devices in system Settings.</string>
 
     <!-- Toast Messages -->
     <string name="toast_incline_requires_belt_running">Incline can only be changed while the belt is running</string>
