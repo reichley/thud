@@ -297,6 +297,9 @@ object ProfileManager {
         File(context.filesDir, "active_run.json.tmp").let {
             if (it.exists()) it.renameTo(File(userDir, "active_run.json.tmp"))
         }
+        File(context.filesDir, "pending_fit_exports").let {
+            if (it.exists()) it.renameTo(File(userDir, "pending_fit_exports"))
+        }
 
         // 3. Move pending Garmin upload file
         File(context.filesDir, "pending_garmin_upload.fit").let {
