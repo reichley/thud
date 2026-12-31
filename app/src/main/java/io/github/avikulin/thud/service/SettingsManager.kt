@@ -23,11 +23,12 @@ import io.github.avikulin.thud.R
 import io.github.avikulin.thud.data.db.TreadmillHudDatabase
 import io.github.avikulin.thud.data.entity.SpeedCalibrationPoint
 import io.github.avikulin.thud.ui.components.OneKnobSlider
+import io.github.avikulin.thud.ui.components.OverlayDropdown
 import io.github.avikulin.thud.ui.components.SpeedCalibrationChart
 import io.github.avikulin.thud.ui.components.ZoneSlider
-import io.github.avikulin.thud.ui.components.TouchSpinner
 import io.github.avikulin.thud.util.InclineMapping
 import io.github.avikulin.thud.util.PaceConverter
+import io.github.avikulin.thud.util.SettingsNumberInput
 import io.github.avikulin.thud.util.SpeedCalibrationManager
 import io.github.avikulin.thud.util.VentilationZones
 import io.github.avikulin.thud.util.UnitSystem
@@ -339,16 +340,21 @@ class SettingsManager(
 
     // Treadmill tab — speed calibration UI
     private var checkAutoCalibrate: CheckBox? = null
-    private var spinnerDegree: TouchSpinner? = null
-    private var spinnerRunWindow: TouchSpinner? = null
+    private var dropdownDegree: OverlayDropdown? = null
+    private var fieldRunWindow: BoundNumberField? = null
     private var calibrationChart: SpeedCalibrationChart? = null
     private var sliderSlopeA: OneKnobSlider? = null
     private var sliderOffsetB: OneKnobSlider? = null
+    private var fieldSlope: BoundNumberField? = null
+    private var fieldOffset: BoundNumberField? = null
     private var tvCalibrationEquation: TextView? = null
     private var tvCalibrationOffsetLabel: TextView? = null
     private var cachedCalibrationPoints: List<SpeedCalibrationPoint> = emptyList()
     private var calibrationScope: CoroutineScope? = null
-    private var spinnerInclineAdjustment: TouchSpinner? = null
+    private var dropdownInclineAdjustment: OverlayDropdown? = null
+    private var inclineAdjustmentOptions: List<Double> = emptyList()
+    private var degreeOptions: List<Int> = emptyList()
+    private var syncingCalibrationInputs = false
     private var editWeight: EditText? = null
     private var editAge: EditText? = null
     private var editHrRest: EditText? = null
@@ -366,36 +372,39 @@ class SettingsManager(
     private var buttonImperial: Button? = null
     private var draftUnitSystem: UnitSystem = UnitSystem.METRIC
 
-    // Zones tab spinners
-    private var spinnerLthr: TouchSpinner? = null
-    private var spinnerFtp: TouchSpinner? = null
+    // Zones tab fields
+    private var fieldLthr: BoundNumberField? = null
+    private var fieldFtp: BoundNumberField? = null
 
-    // HR auto-adjust spinners
-    private var spinnerHrTrendWindow: TouchSpinner? = null
-    private var spinnerHrTrendThreshold: TouchSpinner? = null
-    private var spinnerHrSettlingTime: TouchSpinner? = null
-    private var spinnerHrOutOfRangeHold: TouchSpinner? = null
-    private var spinnerHrAdjCooldown: TouchSpinner? = null
-    private var spinnerHrSpeedAdj: TouchSpinner? = null
-    private var spinnerHrSpeedUrgentAdj: TouchSpinner? = null
-    private var spinnerHrInclineAdj: TouchSpinner? = null
-    private var spinnerHrInclineUrgentAdj: TouchSpinner? = null
-    private var spinnerHrUrgentThreshold: TouchSpinner? = null
-    private var spinnerHrMaxSpeedAdj: TouchSpinner? = null
-    private var spinnerHrMaxInclineAdj: TouchSpinner? = null
+    // HR auto-adjust fields
+    private var fieldHrTrendWindow: BoundNumberField? = null
+    private var dropdownHrTrendThreshold: OverlayDropdown? = null
+    private var hrTrendThresholdOptions: List<Double> = emptyList()
+    private var fieldHrSettlingTime: BoundNumberField? = null
+    private var fieldHrOutOfRangeHold: BoundNumberField? = null
+    private var fieldHrAdjCooldown: BoundNumberField? = null
+    private var fieldHrSpeedAdj: BoundNumberField? = null
+    private var fieldHrSpeedUrgentAdj: BoundNumberField? = null
+    private var dropdownHrInclineAdj: OverlayDropdown? = null
+    private var hrInclineAdjOptions: List<Double> = emptyList()
+    private var fieldHrInclineUrgentAdj: BoundNumberField? = null
+    private var fieldHrUrgentThreshold: BoundNumberField? = null
+    private var fieldHrMaxSpeedAdj: BoundNumberField? = null
+    private var fieldHrMaxInclineAdj: BoundNumberField? = null
 
-    // Power auto-adjust spinners
-    private var spinnerPowerTrendWindow: TouchSpinner? = null
-    private var spinnerPowerTrendThreshold: TouchSpinner? = null
-    private var spinnerPowerSettlingTime: TouchSpinner? = null
-    private var spinnerPowerAdjCooldown: TouchSpinner? = null
-    private var spinnerPowerSpeedAdj: TouchSpinner? = null
-    private var spinnerPowerSpeedUrgentAdj: TouchSpinner? = null
-    private var spinnerPowerInclineAdj: TouchSpinner? = null
-    private var spinnerPowerInclineUrgentAdj: TouchSpinner? = null
-    private var spinnerPowerUrgentThreshold: TouchSpinner? = null
-    private var spinnerPowerMaxSpeedAdj: TouchSpinner? = null
-    private var spinnerPowerMaxInclineAdj: TouchSpinner? = null
+    // Power auto-adjust fields
+    private var fieldPowerTrendWindow: BoundNumberField? = null
+    private var fieldPowerTrendThreshold: BoundNumberField? = null
+    private var fieldPowerSettlingTime: BoundNumberField? = null
+    private var fieldPowerAdjCooldown: BoundNumberField? = null
+    private var fieldPowerSpeedAdj: BoundNumberField? = null
+    private var fieldPowerSpeedUrgentAdj: BoundNumberField? = null
+    private var dropdownPowerInclineAdj: OverlayDropdown? = null
+    private var powerInclineAdjOptions: List<Double> = emptyList()
+    private var fieldPowerInclineUrgentAdj: BoundNumberField? = null
+    private var fieldPowerUrgentThreshold: BoundNumberField? = null
+    private var fieldPowerMaxSpeedAdj: BoundNumberField? = null
+    private var fieldPowerMaxInclineAdj: BoundNumberField? = null
 
     // FIT Export tab fields - Garmin Connect
     private var checkFitUseStrydSpeed: CheckBox? = null
@@ -410,20 +419,22 @@ class SettingsManager(
 
     // Calculated HR fields
     private var checkCalcHrEnabled: CheckBox? = null
-    private var spinnerCalcHrEmaAlpha: TouchSpinner? = null
-    private var spinnerCalcHrArtifactThreshold: TouchSpinner? = null
-    private var spinnerCalcHrMedianWindow: TouchSpinner? = null
+    private var fieldCalcHrEmaAlpha: BoundNumberField? = null
+    private var fieldCalcHrArtifactThreshold: BoundNumberField? = null
+    private var dropdownCalcHrMedianWindow: OverlayDropdown? = null
+    private var calcHrMedianOptions: List<Int> = emptyList()
 
     // DFA Alpha1 tab fields
     private var dfaAlpha1Content: View? = null
-    private var spinnerDfaWindowDuration: TouchSpinner? = null
-    private var spinnerDfaArtifactThreshold: TouchSpinner? = null
-    private var spinnerDfaMedianWindow: TouchSpinner? = null
-    private var spinnerDfaEmaAlpha: TouchSpinner? = null
+    private var fieldDfaWindowDuration: BoundNumberField? = null
+    private var fieldDfaArtifactThreshold: BoundNumberField? = null
+    private var dropdownDfaMedianWindow: OverlayDropdown? = null
+    private var dfaMedianOptions: List<Int> = emptyList()
+    private var fieldDfaEmaAlpha: BoundNumberField? = null
 
     // Chart tab fields
     private var chartContent: View? = null
-    private var spinnerZoomTimeframe: TouchSpinner? = null
+    private var fieldZoomTimeframe: BoundNumberField? = null
     private var checkHudShowControllerButton: CheckBox? = null
     private var checkHudShowScreenshotButton: CheckBox? = null
     private var editHudMinimizeTimeout: EditText? = null
@@ -435,6 +446,9 @@ class SettingsManager(
     private var checkFtmsDirConControl: CheckBox? = null
     private var editFtmsBleDeviceName: EditText? = null
     private var editFtmsDirConDeviceName: EditText? = null
+
+    private val boundFields = mutableListOf<BoundNumberField>()
+    private val overlayDropdowns = mutableListOf<OverlayDropdown>()
 
     val isDialogVisible: Boolean
         get() = settingsDialogView != null
@@ -677,6 +691,8 @@ class SettingsManager(
         }
 
         draftUnitSystem = Units.current
+        boundFields.clear()
+        overlayDropdowns.clear()
 
         val resources = service.resources
 
@@ -778,8 +794,9 @@ class SettingsManager(
         // Save button
         val saveBtn = OverlayHelper.createStyledButton(service, service.getString(R.string.btn_save)) {
             Log.d(TAG, "Save clicked")
-            saveSettings()
-            removeDialog()
+            if (saveSettings()) {
+                removeDialog()
+            }
         }
         buttonsRow.addView(saveBtn)
 
@@ -808,6 +825,7 @@ class SettingsManager(
     private fun selectTab(index: Int) {
         if (index != currentTabIndex) {
             settingsDialogView?.let { OverlayHelper.hideSoftKeyboard(it) }
+            dismissOverlayDropdowns()
         }
         currentTabIndex = index
 
@@ -1253,6 +1271,312 @@ class SettingsManager(
         val suffix: TextView?
     )
 
+    private class BoundNumberField(
+        val tabIndex: Int,
+        val container: LinearLayout,
+        val edit: EditText,
+        val errorView: TextView,
+        val suffixView: TextView?,
+        var canonical: Double,
+        val format: (Double) -> String,
+        val parse: (text: String, formattedCurrent: String, current: Double) -> SettingsNumberInput.Result,
+        val rangeText: () -> Pair<String, String>,
+        val onAccepted: ((Double) -> Unit)? = null
+    ) {
+        var enabled: Boolean = true
+    }
+
+    private fun createBoundNumberInput(
+        tabIndex: Int,
+        canonical: Double,
+        suffixText: String?,
+        signed: Boolean,
+        decimal: Boolean,
+        compact: Boolean,
+        format: (Double) -> String,
+        parse: (String, String, Double) -> SettingsNumberInput.Result,
+        rangeText: () -> Pair<String, String>,
+        imeAction: Int = EditorInfo.IME_ACTION_DONE,
+        onAccepted: ((Double) -> Unit)? = null
+    ): BoundNumberField {
+        val resources = service.resources
+        val textColor = ContextCompat.getColor(service, R.color.text_primary)
+        val textSize = resources.getDimension(
+            if (compact) R.dimen.settings_compact_input_text_size
+            else R.dimen.settings_profile_input_text_size
+        )
+        val pad = resources.getDimensionPixelSize(R.dimen.dialog_input_padding)
+        val width = resources.getDimensionPixelSize(
+            if (compact) R.dimen.settings_compact_input_width
+            else R.dimen.settings_profile_input_width
+        )
+        val height = resources.getDimensionPixelSize(
+            if (compact) R.dimen.settings_compact_input_height
+            else R.dimen.settings_profile_input_height
+        )
+
+        var inputType = InputType.TYPE_CLASS_NUMBER
+        if (decimal) inputType = inputType or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        if (signed) inputType = inputType or InputType.TYPE_NUMBER_FLAG_SIGNED
+
+        val edit = EditText(service).apply {
+            this.inputType = inputType
+            imeOptions = imeAction or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize)
+            background = null
+            includeFontPadding = false
+            setPadding(pad, 0, if (suffixText == null) pad else 0, 0)
+            gravity = if (suffixText == null) Gravity.CENTER else Gravity.CENTER_VERTICAL or Gravity.END
+            maxLines = 1
+            isSingleLine = true
+            minEms = 0
+            minimumWidth = 0
+            minimumHeight = 0
+            filters = arrayOf(InputFilter.LengthFilter(16))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        var suffixView: TextView? = null
+        val box = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ContextCompat.getDrawable(service, R.drawable.settings_profile_input_bg)
+            layoutParams = LinearLayout.LayoutParams(width, height)
+            addView(edit)
+            if (suffixText != null) {
+                val suffix = TextView(service).apply {
+                    text = suffixText
+                    setTextColor(textColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize)
+                    includeFontPadding = false
+                    setPadding(0, 0, pad, 0)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                }
+                suffixView = suffix
+                addView(suffix)
+            }
+        }
+
+        val errorView = TextView(service).apply {
+            setTextColor(ContextCompat.getColor(service, R.color.settings_input_error))
+            setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.settings_input_error_size)
+            )
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val container = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(box)
+            addView(errorView)
+        }
+
+        val field = BoundNumberField(
+            tabIndex, container, edit, errorView, suffixView, canonical,
+            format, parse, rangeText, onAccepted
+        )
+        setFieldText(edit, format(canonical))
+        OverlayHelper.attachSoftKeyboard(edit) { hasFocus ->
+            if (!hasFocus) commitBoundField(field, showError = true)
+        }
+        edit.setOnEditorActionListener { view, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_NEXT) {
+                view.clearFocus()
+                true
+            } else {
+                false
+            }
+        }
+        boundFields.add(field)
+        return field
+    }
+
+    private fun createBoundDropdown(
+        labels: List<String>,
+        initialIndex: Int,
+        compact: Boolean,
+        widthPx: Int? = null,
+        onSelected: (Int) -> Unit
+    ): OverlayDropdown {
+        val dropdown = OverlayDropdown(service, windowManager, labels, initialIndex, onSelected)
+        val width = widthPx ?: service.resources.getDimensionPixelSize(
+            if (compact) R.dimen.settings_compact_input_width
+            else R.dimen.settings_profile_input_width
+        )
+        val height = service.resources.getDimensionPixelSize(
+            if (compact) R.dimen.settings_compact_input_height
+            else R.dimen.settings_profile_input_height
+        )
+        dropdown.view.layoutParams = LinearLayout.LayoutParams(width, height)
+        overlayDropdowns.add(dropdown)
+        return dropdown
+    }
+
+    private fun setBoundFieldEnabled(field: BoundNumberField?, enabled: Boolean) {
+        if (field == null) return
+        field.enabled = enabled
+        field.edit.isEnabled = enabled
+        field.container.alpha = if (enabled) 1.0f else 0.5f
+        if (!enabled) clearBoundFieldError(field)
+    }
+
+    private fun commitBoundField(field: BoundNumberField, showError: Boolean): Boolean {
+        if (!field.enabled) {
+            clearBoundFieldError(field)
+            return true
+        }
+        val formatted = field.format(field.canonical)
+        val result = field.parse(field.edit.text.toString(), formatted, field.canonical)
+        return when (result) {
+            is SettingsNumberInput.Result.Ok -> {
+                field.canonical = result.value
+                setFieldText(field.edit, field.format(field.canonical))
+                clearBoundFieldError(field)
+                field.onAccepted?.invoke(field.canonical)
+                true
+            }
+            is SettingsNumberInput.Result.Err -> {
+                if (showError) showBoundFieldError(field, result.error)
+                false
+            }
+        }
+    }
+
+    private fun showBoundFieldError(field: BoundNumberField, error: SettingsNumberInput.Error) {
+        val (minText, maxText) = field.rangeText()
+        field.errorView.text = when (error) {
+            SettingsNumberInput.Error.BLANK -> service.getString(R.string.settings_input_error_blank)
+            SettingsNumberInput.Error.NOT_NUMERIC -> service.getString(R.string.settings_input_error_numeric)
+            SettingsNumberInput.Error.NOT_FINITE -> service.getString(R.string.settings_input_error_finite)
+            SettingsNumberInput.Error.OUT_OF_RANGE ->
+                service.getString(R.string.settings_input_error_range, minText, maxText)
+            SettingsNumberInput.Error.NOT_INTEGER -> service.getString(R.string.settings_input_error_integer)
+            SettingsNumberInput.Error.NOT_ODD -> service.getString(R.string.settings_input_error_odd)
+        }
+        field.errorView.visibility = View.VISIBLE
+    }
+
+    private fun clearBoundFieldError(field: BoundNumberField) {
+        field.errorView.text = ""
+        field.errorView.visibility = View.GONE
+    }
+
+    private fun validateBoundFields(): Boolean {
+        var firstTab: Int? = null
+        for (field in boundFields) {
+            if (!commitBoundField(field, showError = true) && firstTab == null) {
+                firstTab = field.tabIndex
+            }
+        }
+        if (firstTab != null) {
+            selectTab(firstTab)
+            Toast.makeText(service, R.string.settings_save_blocked, Toast.LENGTH_SHORT).show()
+            return false
+        }
+        return true
+    }
+
+    private fun dismissOverlayDropdowns() {
+        overlayDropdowns.forEach { it.dismiss() }
+    }
+
+    private fun optionsIncluding(options: List<Double>, current: Double): List<Double> {
+        if (options.any { abs(it - current) < 1e-9 }) return options
+        return (options + current).sorted()
+    }
+
+    private fun intOptionsIncluding(options: List<Int>, current: Int): List<Int> {
+        if (current in options) return options
+        return (options + current).sorted()
+    }
+
+    private fun indexOfValue(options: List<Double>, value: Double): Int {
+        val index = options.indexOfFirst { abs(it - value) < 1e-9 }
+        return if (index >= 0) index else 0
+    }
+
+    private fun rangePair(min: String, max: String): () -> Pair<String, String> = { min to max }
+
+    private fun createIntField(
+        tabIndex: Int,
+        value: Int,
+        min: Int,
+        max: Int,
+        suffix: String?,
+        compact: Boolean,
+        onAccepted: ((Double) -> Unit)? = null
+    ): BoundNumberField = createBoundNumberInput(
+        tabIndex = tabIndex,
+        canonical = value.toDouble(),
+        suffixText = suffix,
+        signed = false,
+        decimal = false,
+        compact = compact,
+        format = { SettingsNumberInput.formatInt(it.toInt()) },
+        parse = { text, formatted, current ->
+            SettingsNumberInput.parseInt(text, formatted, current.toInt(), min, max)
+        },
+        rangeText = rangePair(min.toString(), max.toString()),
+        onAccepted = onAccepted
+    )
+
+    private fun createDecimalField(
+        tabIndex: Int,
+        value: Double,
+        min: Double,
+        max: Double,
+        decimals: Int,
+        suffix: String?,
+        compact: Boolean
+    ): BoundNumberField = createBoundNumberInput(
+        tabIndex = tabIndex,
+        canonical = value,
+        suffixText = suffix,
+        signed = false,
+        decimal = true,
+        compact = compact,
+        format = { SettingsNumberInput.formatDecimal(it, decimals) },
+        parse = { text, formatted, current ->
+            SettingsNumberInput.parseDecimal(text, formatted, current, min, max)
+        },
+        rangeText = rangePair(
+            SettingsNumberInput.formatDecimal(min, decimals),
+            SettingsNumberInput.formatDecimal(max, decimals)
+        )
+    )
+
+    private fun createSpeedField(
+        tabIndex: Int,
+        kph: Double,
+        minKph: Double,
+        maxKph: Double,
+        compact: Boolean
+    ): BoundNumberField = createBoundNumberInput(
+        tabIndex = tabIndex,
+        canonical = kph,
+        suffixText = " ${Units.speedUnitLabel(draftUnitSystem)}",
+        signed = false,
+        decimal = true,
+        compact = compact,
+        format = { SettingsNumberInput.formatSpeed(it, draftUnitSystem) },
+        parse = { text, formatted, current ->
+            SettingsNumberInput.parseSpeedKph(text, formatted, current, minKph, maxKph, draftUnitSystem)
+        },
+        rangeText = {
+            SettingsNumberInput.formatSpeed(minKph, draftUnitSystem) to
+                SettingsNumberInput.formatSpeed(maxKph, draftUnitSystem)
+        }
+    )
+
     /**
      * Update sex button selection visuals and track selected value.
      */
@@ -1289,44 +1613,15 @@ class SettingsManager(
         reexpressUnitSpinners(previous)
     }
 
-    /**
-     * Speed-adjustment spinner. [kph] is canonical km/h. The control shows that
-     * delta in the draft unit and steps by [displayStep] of that unit (0.1 mph
-     * feels like 0.1 mph, not 0.06).
-     */
-    private fun applySpeedSpinner(
-        spinner: TouchSpinner,
-        kph: Double,
-        minKph: Double,
-        maxKph: Double,
-        displayStep: Double
-    ) {
-        val valueDisp = Units.toDisplaySpeed(kph, draftUnitSystem)
-        val minDisp = Units.toDisplaySpeed(minKph, draftUnitSystem)
-        val maxDisp = Units.toDisplaySpeed(maxKph, draftUnitSystem)
-        spinner.minValue = -1e9
-        spinner.maxValue = 1e9
-        spinner.step = displayStep
-        spinner.format = if (draftUnitSystem == UnitSystem.IMPERIAL) {
-            TouchSpinner.Format.DECIMAL_2
-        } else {
-            TouchSpinner.Format.DECIMAL
-        }
-        spinner.suffix = " ${Units.speedUnitLabel(draftUnitSystem)}"
-        spinner.value = valueDisp
-        spinner.minValue = minOf(minDisp, valueDisp)
-        spinner.maxValue = maxOf(maxDisp, valueDisp)
-        spinner.invalidate()
-    }
-
     private fun reexpressUnitSpinners(from: UnitSystem) {
         reexpressProfileFields(from)
-        reexpressSpeed(spinnerHrSpeedAdj, state.hrSpeedAdjustmentKph, from, 0.1, 1.0, 0.1)
-        reexpressSpeed(spinnerHrSpeedUrgentAdj, state.hrSpeedUrgentAdjustmentKph, from, 0.2, 2.0, 0.1)
-        reexpressSpeed(spinnerHrMaxSpeedAdj, state.hrMaxSpeedAdjustmentKph, from, 1.0, 5.0, 0.5)
-        reexpressSpeed(spinnerPowerSpeedAdj, state.powerSpeedAdjustmentKph, from, 0.1, 1.0, 0.1)
-        reexpressSpeed(spinnerPowerSpeedUrgentAdj, state.powerSpeedUrgentAdjustmentKph, from, 0.2, 2.0, 0.1)
-        reexpressSpeed(spinnerPowerMaxSpeedAdj, state.powerMaxSpeedAdjustmentKph, from, 1.0, 5.0, 0.5)
+        reexpressSpeedField(fieldHrSpeedAdj, from)
+        reexpressSpeedField(fieldHrSpeedUrgentAdj, from)
+        reexpressSpeedField(fieldHrMaxSpeedAdj, from)
+        reexpressSpeedField(fieldPowerSpeedAdj, from)
+        reexpressSpeedField(fieldPowerSpeedUrgentAdj, from)
+        reexpressSpeedField(fieldPowerMaxSpeedAdj, from)
+        reexpressOffsetField(from)
         reexpressIntercept(from)
         updateCalibrationOffsetLabel()
         refreshCalibrationDisplay()
@@ -1378,6 +1673,7 @@ class SettingsManager(
     }
 
     private fun canonicalInterceptKph(): Double {
+        fieldOffset?.let { return it.canonical }
         val slider = sliderOffsetB ?: return state.speedCalibrationB
         val expected = Units.linearInterceptToDisplay(state.speedCalibrationB, draftUnitSystem)
         return if (abs(slider.getValue() - expected) < 1e-4) {
@@ -1387,6 +1683,19 @@ class SettingsManager(
         }
     }
 
+    private fun currentRunWindow(): Int =
+        fieldRunWindow?.canonical?.toInt() ?: state.speedCalibrationRunWindow
+
+    private fun currentDegree(): Int {
+        val dropdown = dropdownDegree ?: return state.speedCalibrationDegree
+        return degreeOptions.getOrElse(dropdown.selectedIndex) { state.speedCalibrationDegree }
+    }
+
+    private fun selectedDropdownValue(dropdown: OverlayDropdown?, options: List<Double>, fallback: Double): Double {
+        if (dropdown == null) return fallback
+        return options.getOrElse(dropdown.selectedIndex) { fallback }
+    }
+
     private fun updateCalibrationOffsetLabel() {
         tvCalibrationOffsetLabel?.text = service.getString(
             R.string.settings_calibration_intercept_label,
@@ -1394,36 +1703,29 @@ class SettingsManager(
         )
     }
 
-    private fun reexpressSpeed(
-        spinner: TouchSpinner?,
-        canonicalKph: Double,
-        from: UnitSystem,
-        minKph: Double,
-        maxKph: Double,
-        displayStep: Double
-    ) {
-        if (spinner == null) return
-        val expected = Units.toDisplaySpeed(canonicalKph, from)
-        val kph = if (abs(spinner.value - expected) < 1e-6) {
-            canonicalKph
-        } else {
-            Units.displaySpeedToKph(spinner.value, from)
+    private fun reexpressSpeedField(field: BoundNumberField?, from: UnitSystem) {
+        if (field == null) return
+        val formattedFrom = SettingsNumberInput.formatSpeed(field.canonical, from)
+        val parsed = field.parse(field.edit.text.toString(), formattedFrom, field.canonical)
+        if (parsed is SettingsNumberInput.Result.Ok) {
+            field.canonical = parsed.value
         }
-        applySpeedSpinner(spinner, kph, minKph, maxKph, displayStep)
+        field.suffixView?.text = " ${Units.speedUnitLabel(draftUnitSystem)}"
+        setFieldText(field.edit, field.format(field.canonical))
+        clearBoundFieldError(field)
     }
 
-    /**
-     * Read a speed spinner back to km/h. An untouched spinner round-trips to the
-     * stored km/h value, so saving after a unit toggle does not change the belt.
-     */
-    private fun savedSpeedKph(spinner: TouchSpinner?, originalKph: Double): Double {
-        if (spinner == null) return originalKph
-        val expected = Units.toDisplaySpeed(originalKph, draftUnitSystem)
-        return if (abs(spinner.value - expected) < 1e-6) {
-            originalKph
-        } else {
-            Units.displaySpeedToKph(spinner.value, draftUnitSystem)
+    private fun reexpressOffsetField(from: UnitSystem) {
+        val field = fieldOffset ?: return
+        val formattedFrom = SettingsNumberInput.formatOffset(field.canonical, from)
+        val parsed = SettingsNumberInput.parseOffsetKph(
+            field.edit.text.toString(), formattedFrom, field.canonical, from
+        )
+        if (parsed is SettingsNumberInput.Result.Ok) {
+            field.canonical = parsed.value
         }
+        setFieldText(field.edit, field.format(field.canonical))
+        clearBoundFieldError(field)
     }
 
     /**
@@ -1439,20 +1741,21 @@ class SettingsManager(
         val labelWidth = service.resources.getDimensionPixelSize(R.dimen.settings_label_width)
         val isAutoMode = state.speedCalibrationAuto
 
-        return LinearLayout(service).apply {
+        val column = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
 
-            // Auto-calibrate checkbox + degree spinner + run window spinner on one row
-            // Layout: [✓ "Use"] [1▲▼] ["-degree regression, using the last"] [30▲▼] ["runs"]
+            // Auto-calibrate checkbox + degree dropdown + run window field on one row
+            // Layout: [✓ "Use"] [1 ▾] ["-degree regression, using the last"] [30] ["runs"]
             checkAutoCalibrate = CheckBox(service).apply {
                 text = service.getString(R.string.settings_calibration_use_prefix)
                 setTextColor(textColor)
                 isChecked = isAutoMode
                 setOnCheckedChangeListener { _, checked ->
-                    spinnerDegree?.isEnabled = checked
+                    dropdownDegree?.setEnabled(checked)
                     sliderSlopeA?.isEnabled = !checked
                     sliderOffsetB?.isEnabled = !checked
+                    setBoundFieldEnabled(fieldSlope, !checked)
+                    setBoundFieldEnabled(fieldOffset, !checked)
                     if (checked) recomputeCalibrationFromDb()
                     else refreshCalibrationDisplay()
                 }
@@ -1460,23 +1763,37 @@ class SettingsManager(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 )
             }
-            spinnerDegree = TouchSpinner(service).apply {
-                minValue = 1.0; maxValue = 3.0; step = 1.0
-                format = TouchSpinner.Format.INTEGER
-                value = state.speedCalibrationDegree.toDouble()
-                isEnabled = isAutoMode
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-                onValueChanged = { recomputeCalibrationFromDb() }
-            }
-            spinnerRunWindow = TouchSpinner(service).apply {
-                minValue = 5.0; maxValue = 90.0; step = 5.0
-                format = TouchSpinner.Format.INTEGER
-                value = state.speedCalibrationRunWindow.toDouble()
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = inputPadding; marginEnd = inputPadding
-                }
-                onValueChanged = { recomputeCalibrationFromDb() }
-            }
+            degreeOptions = intOptionsIncluding(
+                SettingsNumberInput.degreeOptions(),
+                state.speedCalibrationDegree
+            )
+            dropdownDegree = createBoundDropdown(
+                labels = degreeOptions.map { it.toString() },
+                initialIndex = degreeOptions.indexOf(state.speedCalibrationDegree).coerceAtLeast(0),
+                compact = true,
+                widthPx = spinnerWidth
+            ) { recomputeCalibrationFromDb() }
+            dropdownDegree?.setEnabled(isAutoMode)
+            fieldRunWindow = createBoundNumberInput(
+                tabIndex = 1,
+                canonical = state.speedCalibrationRunWindow.toDouble(),
+                suffixText = null,
+                signed = false,
+                decimal = false,
+                compact = true,
+                format = { SettingsNumberInput.formatInt(it.toInt()) },
+                parse = { text, formatted, current ->
+                    SettingsNumberInput.parseInt(
+                        text, formatted, current.toInt(),
+                        SettingsNumberInput.RUN_WINDOW_MIN, SettingsNumberInput.RUN_WINDOW_MAX
+                    )
+                },
+                rangeText = rangePair(
+                    SettingsNumberInput.RUN_WINDOW_MIN.toString(),
+                    SettingsNumberInput.RUN_WINDOW_MAX.toString()
+                ),
+                onAccepted = { recomputeCalibrationFromDb() }
+            )
             addView(LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1484,12 +1801,21 @@ class SettingsManager(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 )
                 addView(checkAutoCalibrate)
-                addView(spinnerDegree)
+                addView(dropdownDegree!!.view)
                 addView(TextView(service).apply {
                     text = service.getString(R.string.settings_calibration_degree_suffix)
                     setTextColor(textColor)
                 })
-                addView(spinnerRunWindow)
+                addView(fieldRunWindow!!.container.apply {
+                    (layoutParams as? LinearLayout.LayoutParams)?.marginStart = inputPadding
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginStart = inputPadding
+                        marginEnd = inputPadding
+                    }
+                })
                 addView(TextView(service).apply {
                     text = service.getString(R.string.settings_calibration_runs_label)
                     setTextColor(textColor)
@@ -1517,16 +1843,53 @@ class SettingsManager(
             addView(tvCalibrationEquation)
             updateCalibrationEquation()  // initial text before data loads
 
-            // Slope (a) slider — label and slider in one row
+            // Slope (a) slider + decimal entry, kept in sync
             sliderSlopeA = OneKnobSlider(service).apply {
-                minValue = 0.50; maxValue = 1.50
+                minValue = SettingsNumberInput.SLOPE_MIN
+                maxValue = SettingsNumberInput.SLOPE_MAX
                 setValue(state.paceCoefficient)
                 isEnabled = !isAutoMode
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
                 )
-                onValueChangedListener = { refreshCalibrationDisplay() }
+                onValueChangedListener = { value ->
+                    if (!syncingCalibrationInputs) {
+                        syncingCalibrationInputs = true
+                        fieldSlope?.let { field ->
+                            field.canonical = value
+                            setFieldText(field.edit, field.format(value))
+                            clearBoundFieldError(field)
+                        }
+                        syncingCalibrationInputs = false
+                    }
+                    refreshCalibrationDisplay()
+                }
             }
+            fieldSlope = createBoundNumberInput(
+                tabIndex = 1,
+                canonical = state.paceCoefficient,
+                suffixText = null,
+                signed = false,
+                decimal = true,
+                compact = true,
+                format = { SettingsNumberInput.formatSlope(it) },
+                parse = { text, formatted, current ->
+                    SettingsNumberInput.parseSlope(text, formatted, current)
+                },
+                rangeText = rangePair(
+                    SettingsNumberInput.formatSlope(SettingsNumberInput.SLOPE_MIN),
+                    SettingsNumberInput.formatSlope(SettingsNumberInput.SLOPE_MAX)
+                ),
+                onAccepted = { value ->
+                    if (!syncingCalibrationInputs) {
+                        syncingCalibrationInputs = true
+                        sliderSlopeA?.setValue(value)
+                        syncingCalibrationInputs = false
+                    }
+                    refreshCalibrationDisplay()
+                }
+            )
+            setBoundFieldEnabled(fieldSlope, !isAutoMode)
             addView(LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1539,17 +1902,57 @@ class SettingsManager(
                     layoutParams = LinearLayout.LayoutParams(labelWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
                 })
                 addView(sliderSlopeA)
+                addView(fieldSlope!!.container)
             })
 
-            // Offset (b) slider — label and slider in one row
+            // Offset (b) slider + signed decimal entry, kept in sync
             sliderOffsetB = OneKnobSlider(service).apply {
                 isEnabled = !isAutoMode
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
                 )
-                onValueChangedListener = { refreshCalibrationDisplay() }
+                onValueChangedListener = { display ->
+                    if (!syncingCalibrationInputs) {
+                        syncingCalibrationInputs = true
+                        fieldOffset?.let { field ->
+                            field.canonical = Units.linearInterceptFromDisplay(display, draftUnitSystem)
+                            setFieldText(field.edit, field.format(field.canonical))
+                            clearBoundFieldError(field)
+                        }
+                        syncingCalibrationInputs = false
+                    }
+                    refreshCalibrationDisplay()
+                }
             }
             applyInterceptSlider(state.speedCalibrationB)
+            fieldOffset = createBoundNumberInput(
+                tabIndex = 1,
+                canonical = state.speedCalibrationB,
+                suffixText = null,
+                signed = true,
+                decimal = true,
+                compact = true,
+                format = { SettingsNumberInput.formatOffset(it, draftUnitSystem) },
+                parse = { text, formatted, current ->
+                    SettingsNumberInput.parseOffsetKph(text, formatted, current, draftUnitSystem)
+                },
+                rangeText = {
+                    SettingsNumberInput.formatOffset(
+                        Units.CALIBRATION_INTERCEPT_MIN_KPH, draftUnitSystem
+                    ) to SettingsNumberInput.formatOffset(
+                        Units.CALIBRATION_INTERCEPT_MAX_KPH, draftUnitSystem
+                    )
+                },
+                onAccepted = { kph ->
+                    if (!syncingCalibrationInputs) {
+                        syncingCalibrationInputs = true
+                        applyInterceptSlider(kph)
+                        syncingCalibrationInputs = false
+                    }
+                    refreshCalibrationDisplay()
+                }
+            )
+            setBoundFieldEnabled(fieldOffset, !isAutoMode)
             addView(LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1566,6 +1969,7 @@ class SettingsManager(
                 }
                 addView(tvCalibrationOffsetLabel)
                 addView(sliderOffsetB)
+                addView(fieldOffset!!.container)
             })
 
             // Separator
@@ -1576,15 +1980,17 @@ class SettingsManager(
                 ).apply { topMargin = rowSpacing; bottomMargin = rowSpacing }
             })
 
-            // Incline adjustment — label, spinner, and hint in one row
-            spinnerInclineAdjustment = TouchSpinner(service).apply {
-                minValue = 0.0; maxValue = 2.0; step = 0.5
-                format = TouchSpinner.Format.DECIMAL; suffix = "%"
-                value = state.inclineAdjustment
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = inputPadding; marginEnd = inputPadding
-                }
-            }
+            // Incline adjustment — label, dropdown, and hint in one row
+            inclineAdjustmentOptions = optionsIncluding(
+                SettingsNumberInput.inclineAdjustmentOptions(),
+                state.inclineAdjustment
+            )
+            dropdownInclineAdjustment = createBoundDropdown(
+                labels = inclineAdjustmentOptions.map { "${SettingsNumberInput.formatIncline(it)}%" },
+                initialIndex = indexOfValue(inclineAdjustmentOptions, state.inclineAdjustment),
+                compact = true,
+                widthPx = spinnerWidth
+            ) { }
             addView(LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1596,7 +2002,10 @@ class SettingsManager(
                     setTextColor(textColor)
                     layoutParams = LinearLayout.LayoutParams(labelWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
                 })
-                addView(spinnerInclineAdjustment)
+                addView(dropdownInclineAdjustment!!.view.apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginStart = inputPadding
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = inputPadding
+                })
                 addView(TextView(service).apply {
                     text = service.getString(R.string.settings_incline_adjustment_hint)
                     setTextColor(ContextCompat.getColor(service, R.color.text_label))
@@ -1610,6 +2019,17 @@ class SettingsManager(
             calibrationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             loadCalibrationChartData()
         }
+
+        return ScrollView(service).apply {
+            visibility = View.GONE
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+            addView(column)
+        }
     }
 
     /**
@@ -1617,7 +2037,7 @@ class SettingsManager(
      * Called on tab creation and when run window spinner changes.
      */
     private fun loadCalibrationChartData() {
-        val runWindow = spinnerRunWindow?.value?.toInt() ?: state.speedCalibrationRunWindow
+        val runWindow = currentRunWindow()
         calibrationScope?.launch {
             try {
                 val points = withContext(Dispatchers.IO) {
@@ -1638,7 +2058,7 @@ class SettingsManager(
      * In manual mode, just reloads data (run window may have changed).
      */
     private fun recomputeCalibrationFromDb() {
-        val runWindow = spinnerRunWindow?.value?.toInt() ?: state.speedCalibrationRunWindow
+        val runWindow = currentRunWindow()
         val isAuto = checkAutoCalibrate?.isChecked ?: false
         calibrationScope?.launch {
             try {
@@ -1649,7 +2069,7 @@ class SettingsManager(
                 cachedCalibrationPoints = points
 
                 if (isAuto) {
-                    val degree = spinnerDegree?.value?.toInt() ?: state.speedCalibrationDegree
+                    val degree = currentDegree()
                     state.speedCalibrationDegree = degree
                     val result = SpeedCalibrationManager.computePolynomialRegression(points, degree)
                     if (result != null) {
@@ -1700,7 +2120,7 @@ class SettingsManager(
             )
             updateCalibrationEquation(r2, n)
         } else {
-            val a = sliderSlopeA?.getValue() ?: state.paceCoefficient
+            val a = fieldSlope?.canonical ?: sliderSlopeA?.getValue() ?: state.paceCoefficient
             val b = canonicalInterceptKph()
             val r2 = if (n >= 10) SpeedCalibrationManager.computeR2(allPoints, a, b) else 0.0
             calibrationChart?.setData(
@@ -1753,8 +2173,9 @@ class SettingsManager(
             sb.append("  ($unit)")
             tvCalibrationEquation?.text = sb.toString()
         } else {
-            val a = sliderSlopeA?.getValue() ?: state.paceCoefficient
-            val b = sliderOffsetB?.getValue()
+            val a = fieldSlope?.canonical ?: sliderSlopeA?.getValue() ?: state.paceCoefficient
+            val b = fieldOffset?.let { Units.linearInterceptToDisplay(it.canonical, draftUnitSystem) }
+                ?: sliderOffsetB?.getValue()
                 ?: Units.linearInterceptToDisplay(state.speedCalibrationB, draftUnitSystem)
             val bSign = if (b >= 0) "+" else "−"
             val bAbs = abs(b)
@@ -2044,7 +2465,6 @@ class SettingsManager(
         val textColor = ContextCompat.getColor(service, R.color.text_primary)
         val rowSpacing = service.resources.getDimensionPixelSize(R.dimen.settings_row_spacing)
         val labelWidth = service.resources.getDimensionPixelSize(R.dimen.settings_label_width)
-        val spinnerWidth = service.resources.getDimensionPixelSize(R.dimen.settings_spinner_width)
 
         // Helper to create a row with label and control
         fun createRow(labelText: String, control: View): LinearLayout {
@@ -2078,21 +2498,16 @@ class SettingsManager(
             }
             addView(hrTitle)
 
-            // LTHR spinner
-            spinnerLthr = TouchSpinner(service).apply {
-                minValue = 120.0
-                maxValue = 200.0
-                step = 1.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = service.getString(R.string.unit_bpm)
-                value = state.userLthrBpm.toDouble()
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-                onValueChanged = { newValue ->
-                    // Update HR zone slider's threshold for absolute value display
-                    settingsHrZoneSlider?.thresholdValue = newValue.toInt()
-                }
-            }
-            addView(createRow(service.getString(R.string.settings_lthr_label), spinnerLthr!!))
+            fieldLthr = createIntField(
+                tabIndex = 2,
+                value = state.userLthrBpm,
+                min = SettingsNumberInput.LTHR_MIN,
+                max = SettingsNumberInput.LTHR_MAX,
+                suffix = service.getString(R.string.unit_bpm),
+                compact = false,
+                onAccepted = { settingsHrZoneSlider?.thresholdValue = it.toInt() }
+            )
+            addView(createRow(service.getString(R.string.settings_lthr_label), fieldLthr!!.container))
 
             // HR Zone Slider (percentage-based)
             settingsHrZoneSlider = ZoneSlider(service).apply {
@@ -2126,21 +2541,16 @@ class SettingsManager(
             }
             addView(powerTitle)
 
-            // FTP spinner
-            spinnerFtp = TouchSpinner(service).apply {
-                minValue = 100.0
-                maxValue = 400.0
-                step = 5.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = service.getString(R.string.unit_watts)
-                value = state.userFtpWatts.toDouble()
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-                onValueChanged = { newValue ->
-                    // Update Power zone slider's threshold for absolute value display
-                    settingsPowerZoneSlider?.thresholdValue = newValue.toInt()
-                }
-            }
-            addView(createRow(service.getString(R.string.settings_ftp_label), spinnerFtp!!))
+            fieldFtp = createIntField(
+                tabIndex = 2,
+                value = state.userFtpWatts,
+                min = SettingsNumberInput.FTP_MIN,
+                max = SettingsNumberInput.FTP_MAX,
+                suffix = service.getString(R.string.unit_watts),
+                compact = false,
+                onAccepted = { settingsPowerZoneSlider?.thresholdValue = it.toInt() }
+            )
+            addView(createRow(service.getString(R.string.settings_ftp_label), fieldFtp!!.container))
 
             // Power Zone Slider (percentage-based)
             settingsPowerZoneSlider = ZoneSlider(service).apply {
@@ -2220,8 +2630,7 @@ class SettingsManager(
             orientation = LinearLayout.VERTICAL
         }
 
-        // Helper to create a compact row with label and spinner
-        fun createCompactRow(labelText: String, spinner: TouchSpinner): LinearLayout {
+        fun createCompactRow(labelText: String, control: View): LinearLayout {
             return LinearLayout(service).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -2237,14 +2646,13 @@ class SettingsManager(
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, service.resources.getDimension(R.dimen.settings_spinner_label_size))
                 }
                 addView(label)
-                addView(spinner)
+                addView(control)
             }
         }
 
-        // Helper to create a two-column row
         fun createDualRow(
-            hrLabel: String, hrSpinner: TouchSpinner,
-            powerLabel: String, powerSpinner: TouchSpinner?
+            hrLabel: String, hrControl: View,
+            powerLabel: String, powerControl: View?
         ): LinearLayout {
             return LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2253,23 +2661,21 @@ class SettingsManager(
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
 
-                // HR column
                 val hrColumn = LinearLayout(service).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setPadding(0, 0, rowSpacing / 2, 0)
                 }
-                hrColumn.addView(createCompactRow(hrLabel, hrSpinner))
+                hrColumn.addView(createCompactRow(hrLabel, hrControl))
                 addView(hrColumn)
 
-                // Power column (empty when this setting is HR-only)
                 val powerColumn = LinearLayout(service).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setPadding(rowSpacing / 2, 0, 0, 0)
                 }
-                if (powerSpinner != null) {
-                    powerColumn.addView(createCompactRow(powerLabel, powerSpinner))
+                if (powerControl != null) {
+                    powerColumn.addView(createCompactRow(powerLabel, powerControl))
                 }
                 addView(powerColumn)
             }
@@ -2303,182 +2709,194 @@ class SettingsManager(
         }
         content.addView(headerRow)
 
-        // 1. Trend Window
-        spinnerHrTrendWindow = TouchSpinner(service).apply {
-            minValue = 5.0; maxValue = 60.0; step = 5.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_seconds)
-            value = state.hrTrendWindowSeconds.toDouble()
-        }
-        spinnerPowerTrendWindow = TouchSpinner(service).apply {
-            minValue = 5.0; maxValue = 60.0; step = 5.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_seconds)
-            value = state.powerTrendWindowSeconds.toDouble()
-        }
+        val seconds = service.getString(R.string.unit_seconds)
+        val tab = 3
+
+        fieldHrTrendWindow = createIntField(
+            tab, state.hrTrendWindowSeconds,
+            SettingsNumberInput.TREND_WINDOW_MIN, SettingsNumberInput.TREND_WINDOW_MAX,
+            seconds, compact = true
+        )
+        fieldPowerTrendWindow = createIntField(
+            tab, state.powerTrendWindowSeconds,
+            SettingsNumberInput.TREND_WINDOW_MIN, SettingsNumberInput.TREND_WINDOW_MAX,
+            seconds, compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_trend_window), spinnerHrTrendWindow!!,
-            service.getString(R.string.settings_trend_window), spinnerPowerTrendWindow!!
+            service.getString(R.string.settings_trend_window), fieldHrTrendWindow!!.container,
+            service.getString(R.string.settings_trend_window), fieldPowerTrendWindow!!.container
         ))
 
-        // 2. Trend Threshold
-        spinnerHrTrendThreshold = TouchSpinner(service).apply {
-            minValue = 1.0; maxValue = 5.0; step = 1.0
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.hrTrendThreshold
-        }
-        spinnerPowerTrendThreshold = TouchSpinner(service).apply {
-            minValue = 1.0; maxValue = 10.0; step = 1.0
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.powerTrendThreshold
-        }
+        hrTrendThresholdOptions = optionsIncluding(
+            SettingsNumberInput.hrTrendThresholdOptions(),
+            state.hrTrendThreshold
+        )
+        dropdownHrTrendThreshold = createBoundDropdown(
+            labels = hrTrendThresholdOptions.map { SettingsNumberInput.formatInt(it.toInt()) },
+            initialIndex = indexOfValue(hrTrendThresholdOptions, state.hrTrendThreshold),
+            compact = true
+        ) { }
+        fieldPowerTrendThreshold = createDecimalField(
+            tab, state.powerTrendThreshold,
+            SettingsNumberInput.POWER_TREND_THRESHOLD_MIN, SettingsNumberInput.POWER_TREND_THRESHOLD_MAX,
+            1, null, compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_trend_threshold), spinnerHrTrendThreshold!!,
-            service.getString(R.string.settings_trend_threshold), spinnerPowerTrendThreshold!!
+            service.getString(R.string.settings_trend_threshold), dropdownHrTrendThreshold!!.view,
+            service.getString(R.string.settings_trend_threshold), fieldPowerTrendThreshold!!.container
         ))
 
-        // 3. Settling Time
-        spinnerHrSettlingTime = TouchSpinner(service).apply {
-            minValue = 5.0; maxValue = 120.0; step = 5.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_seconds)
-            value = state.hrSettlingTimeSeconds.toDouble()
-        }
-        spinnerPowerSettlingTime = TouchSpinner(service).apply {
-            minValue = 5.0; maxValue = 60.0; step = 5.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_seconds)
-            value = state.powerSettlingTimeSeconds.toDouble()
-        }
+        fieldHrSettlingTime = createIntField(
+            tab, state.hrSettlingTimeSeconds,
+            SettingsNumberInput.HR_SETTLING_MIN, SettingsNumberInput.HR_SETTLING_MAX,
+            seconds, compact = true
+        )
+        fieldPowerSettlingTime = createIntField(
+            tab, state.powerSettlingTimeSeconds,
+            SettingsNumberInput.POWER_SETTLING_MIN, SettingsNumberInput.POWER_SETTLING_MAX,
+            seconds, compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_settling_time), spinnerHrSettlingTime!!,
-            service.getString(R.string.settings_settling_time), spinnerPowerSettlingTime!!
+            service.getString(R.string.settings_settling_time), fieldHrSettlingTime!!.container,
+            service.getString(R.string.settings_settling_time), fieldPowerSettlingTime!!.container
         ))
 
-        // 3b. HR out-of-range hold (HR column only; 0 = adjust immediately)
-        spinnerHrOutOfRangeHold = TouchSpinner(service).apply {
-            minValue = 0.0; maxValue = 60.0; step = 1.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_seconds)
-            value = state.hrOutOfRangeHoldSeconds.toDouble()
-        }
+        fieldHrOutOfRangeHold = createIntField(
+            tab, state.hrOutOfRangeHoldSeconds,
+            SettingsNumberInput.OUT_OF_RANGE_HOLD_MIN, SettingsNumberInput.OUT_OF_RANGE_HOLD_MAX,
+            seconds, compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_out_of_range_hold), spinnerHrOutOfRangeHold!!,
+            service.getString(R.string.settings_out_of_range_hold), fieldHrOutOfRangeHold!!.container,
             "", null
         ))
 
-        // 4. Adjustment Cooldown
-        spinnerHrAdjCooldown = TouchSpinner(service).apply {
-            minValue = 5.0; maxValue = 60.0; step = 5.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_seconds)
-            value = state.hrMinTimeBetweenAdjSeconds.toDouble()
-        }
-        spinnerPowerAdjCooldown = TouchSpinner(service).apply {
-            minValue = 5.0; maxValue = 60.0; step = 5.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_seconds)
-            value = state.powerMinTimeBetweenAdjSeconds.toDouble()
-        }
+        fieldHrAdjCooldown = createIntField(
+            tab, state.hrMinTimeBetweenAdjSeconds,
+            SettingsNumberInput.ADJ_COOLDOWN_MIN, SettingsNumberInput.ADJ_COOLDOWN_MAX,
+            seconds, compact = true
+        )
+        fieldPowerAdjCooldown = createIntField(
+            tab, state.powerMinTimeBetweenAdjSeconds,
+            SettingsNumberInput.ADJ_COOLDOWN_MIN, SettingsNumberInput.ADJ_COOLDOWN_MAX,
+            seconds, compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_adj_cooldown), spinnerHrAdjCooldown!!,
-            service.getString(R.string.settings_adj_cooldown), spinnerPowerAdjCooldown!!
+            service.getString(R.string.settings_adj_cooldown), fieldHrAdjCooldown!!.container,
+            service.getString(R.string.settings_adj_cooldown), fieldPowerAdjCooldown!!.container
         ))
 
-        // 5. Speed Adjustment
-        spinnerHrSpeedAdj = TouchSpinner(service)
-        applySpeedSpinner(spinnerHrSpeedAdj!!, state.hrSpeedAdjustmentKph, 0.1, 1.0, 0.1)
-        spinnerPowerSpeedAdj = TouchSpinner(service)
-        applySpeedSpinner(spinnerPowerSpeedAdj!!, state.powerSpeedAdjustmentKph, 0.1, 1.0, 0.1)
+        fieldHrSpeedAdj = createSpeedField(
+            tab, state.hrSpeedAdjustmentKph,
+            SettingsNumberInput.SPEED_ADJ_MIN_KPH, SettingsNumberInput.SPEED_ADJ_MAX_KPH,
+            compact = true
+        )
+        fieldPowerSpeedAdj = createSpeedField(
+            tab, state.powerSpeedAdjustmentKph,
+            SettingsNumberInput.SPEED_ADJ_MIN_KPH, SettingsNumberInput.SPEED_ADJ_MAX_KPH,
+            compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_speed_adj), spinnerHrSpeedAdj!!,
-            service.getString(R.string.settings_speed_adj), spinnerPowerSpeedAdj!!
+            service.getString(R.string.settings_speed_adj), fieldHrSpeedAdj!!.container,
+            service.getString(R.string.settings_speed_adj), fieldPowerSpeedAdj!!.container
         ))
 
-        // 6. Speed Urgent Adjustment
-        spinnerHrSpeedUrgentAdj = TouchSpinner(service)
-        applySpeedSpinner(spinnerHrSpeedUrgentAdj!!, state.hrSpeedUrgentAdjustmentKph, 0.2, 2.0, 0.1)
-        spinnerPowerSpeedUrgentAdj = TouchSpinner(service)
-        applySpeedSpinner(spinnerPowerSpeedUrgentAdj!!, state.powerSpeedUrgentAdjustmentKph, 0.2, 2.0, 0.1)
+        fieldHrSpeedUrgentAdj = createSpeedField(
+            tab, state.hrSpeedUrgentAdjustmentKph,
+            SettingsNumberInput.SPEED_URGENT_MIN_KPH, SettingsNumberInput.SPEED_URGENT_MAX_KPH,
+            compact = true
+        )
+        fieldPowerSpeedUrgentAdj = createSpeedField(
+            tab, state.powerSpeedUrgentAdjustmentKph,
+            SettingsNumberInput.SPEED_URGENT_MIN_KPH, SettingsNumberInput.SPEED_URGENT_MAX_KPH,
+            compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_speed_urgent), spinnerHrSpeedUrgentAdj!!,
-            service.getString(R.string.settings_speed_urgent), spinnerPowerSpeedUrgentAdj!!
+            service.getString(R.string.settings_speed_urgent), fieldHrSpeedUrgentAdj!!.container,
+            service.getString(R.string.settings_speed_urgent), fieldPowerSpeedUrgentAdj!!.container
         ))
 
-        // 7. Incline Adjustment
-        spinnerHrInclineAdj = TouchSpinner(service).apply {
-            minValue = 0.5; maxValue = 2.0; step = 0.5
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.hrInclineAdjustmentPercent
-        }
-        spinnerPowerInclineAdj = TouchSpinner(service).apply {
-            minValue = 0.5; maxValue = 2.0; step = 0.5
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.powerInclineAdjustmentPercent
-        }
+        hrInclineAdjOptions = optionsIncluding(
+            SettingsNumberInput.autoInclineAdjOptions(),
+            state.hrInclineAdjustmentPercent
+        )
+        dropdownHrInclineAdj = createBoundDropdown(
+            labels = hrInclineAdjOptions.map { SettingsNumberInput.formatIncline(it) },
+            initialIndex = indexOfValue(hrInclineAdjOptions, state.hrInclineAdjustmentPercent),
+            compact = true
+        ) { }
+        powerInclineAdjOptions = optionsIncluding(
+            SettingsNumberInput.autoInclineAdjOptions(),
+            state.powerInclineAdjustmentPercent
+        )
+        dropdownPowerInclineAdj = createBoundDropdown(
+            labels = powerInclineAdjOptions.map { SettingsNumberInput.formatIncline(it) },
+            initialIndex = indexOfValue(powerInclineAdjOptions, state.powerInclineAdjustmentPercent),
+            compact = true
+        ) { }
         content.addView(createDualRow(
-            service.getString(R.string.settings_incline_adj), spinnerHrInclineAdj!!,
-            service.getString(R.string.settings_incline_adj), spinnerPowerInclineAdj!!
+            service.getString(R.string.settings_incline_adj), dropdownHrInclineAdj!!.view,
+            service.getString(R.string.settings_incline_adj), dropdownPowerInclineAdj!!.view
         ))
 
-        // 8. Incline Urgent Adjustment
-        spinnerHrInclineUrgentAdj = TouchSpinner(service).apply {
-            minValue = 1.0; maxValue = 5.0; step = 0.5
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.hrInclineUrgentAdjustmentPercent
-        }
-        spinnerPowerInclineUrgentAdj = TouchSpinner(service).apply {
-            minValue = 1.0; maxValue = 5.0; step = 0.5
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.powerInclineUrgentAdjustmentPercent
-        }
+        fieldHrInclineUrgentAdj = createDecimalField(
+            tab, state.hrInclineUrgentAdjustmentPercent,
+            SettingsNumberInput.INCLINE_URGENT_MIN, SettingsNumberInput.INCLINE_URGENT_MAX,
+            1, null, compact = true
+        )
+        fieldPowerInclineUrgentAdj = createDecimalField(
+            tab, state.powerInclineUrgentAdjustmentPercent,
+            SettingsNumberInput.INCLINE_URGENT_MIN, SettingsNumberInput.INCLINE_URGENT_MAX,
+            1, null, compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_incline_urgent), spinnerHrInclineUrgentAdj!!,
-            service.getString(R.string.settings_incline_urgent), spinnerPowerInclineUrgentAdj!!
+            service.getString(R.string.settings_incline_urgent), fieldHrInclineUrgentAdj!!.container,
+            service.getString(R.string.settings_incline_urgent), fieldPowerInclineUrgentAdj!!.container
         ))
 
-        // 9. Urgent Threshold (different units: bpm vs watts)
-        spinnerHrUrgentThreshold = TouchSpinner(service).apply {
-            minValue = 3.0; maxValue = 15.0; step = 1.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_bpm)
-            value = state.hrUrgentAboveThresholdBpm.toDouble()
-        }
-        spinnerPowerUrgentThreshold = TouchSpinner(service).apply {
-            minValue = 5.0; maxValue = 50.0; step = 5.0
-            format = TouchSpinner.Format.INTEGER
-            suffix = service.getString(R.string.unit_watts)
-            value = state.powerUrgentAboveThresholdWatts.toDouble()
-        }
+        fieldHrUrgentThreshold = createIntField(
+            tab, state.hrUrgentAboveThresholdBpm,
+            SettingsNumberInput.HR_URGENT_MIN, SettingsNumberInput.HR_URGENT_MAX,
+            service.getString(R.string.unit_bpm), compact = true
+        )
+        fieldPowerUrgentThreshold = createIntField(
+            tab, state.powerUrgentAboveThresholdWatts,
+            SettingsNumberInput.POWER_URGENT_MIN, SettingsNumberInput.POWER_URGENT_MAX,
+            service.getString(R.string.unit_watts), compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_urgent_threshold), spinnerHrUrgentThreshold!!,
-            service.getString(R.string.settings_urgent_threshold), spinnerPowerUrgentThreshold!!
+            service.getString(R.string.settings_urgent_threshold), fieldHrUrgentThreshold!!.container,
+            service.getString(R.string.settings_urgent_threshold), fieldPowerUrgentThreshold!!.container
         ))
 
-        // 10. Max Speed Adjustment
-        spinnerHrMaxSpeedAdj = TouchSpinner(service)
-        applySpeedSpinner(spinnerHrMaxSpeedAdj!!, state.hrMaxSpeedAdjustmentKph, 1.0, 5.0, 0.5)
-        spinnerPowerMaxSpeedAdj = TouchSpinner(service)
-        applySpeedSpinner(spinnerPowerMaxSpeedAdj!!, state.powerMaxSpeedAdjustmentKph, 1.0, 5.0, 0.5)
+        fieldHrMaxSpeedAdj = createSpeedField(
+            tab, state.hrMaxSpeedAdjustmentKph,
+            SettingsNumberInput.MAX_SPEED_ADJ_MIN_KPH, SettingsNumberInput.MAX_SPEED_ADJ_MAX_KPH,
+            compact = true
+        )
+        fieldPowerMaxSpeedAdj = createSpeedField(
+            tab, state.powerMaxSpeedAdjustmentKph,
+            SettingsNumberInput.MAX_SPEED_ADJ_MIN_KPH, SettingsNumberInput.MAX_SPEED_ADJ_MAX_KPH,
+            compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_max_speed_adj), spinnerHrMaxSpeedAdj!!,
-            service.getString(R.string.settings_max_speed_adj), spinnerPowerMaxSpeedAdj!!
+            service.getString(R.string.settings_max_speed_adj), fieldHrMaxSpeedAdj!!.container,
+            service.getString(R.string.settings_max_speed_adj), fieldPowerMaxSpeedAdj!!.container
         ))
 
-        // 11. Max Incline Adjustment
-        spinnerHrMaxInclineAdj = TouchSpinner(service).apply {
-            minValue = 1.0; maxValue = 10.0; step = 0.5
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.hrMaxInclineAdjustmentPercent
-        }
-        spinnerPowerMaxInclineAdj = TouchSpinner(service).apply {
-            minValue = 1.0; maxValue = 10.0; step = 0.5
-            format = TouchSpinner.Format.DECIMAL; suffix = ""
-            value = state.powerMaxInclineAdjustmentPercent
-        }
+        fieldHrMaxInclineAdj = createDecimalField(
+            tab, state.hrMaxInclineAdjustmentPercent,
+            SettingsNumberInput.MAX_INCLINE_ADJ_MIN, SettingsNumberInput.MAX_INCLINE_ADJ_MAX,
+            1, null, compact = true
+        )
+        fieldPowerMaxInclineAdj = createDecimalField(
+            tab, state.powerMaxInclineAdjustmentPercent,
+            SettingsNumberInput.MAX_INCLINE_ADJ_MIN, SettingsNumberInput.MAX_INCLINE_ADJ_MAX,
+            1, null, compact = true
+        )
         content.addView(createDualRow(
-            service.getString(R.string.settings_max_incline_adj), spinnerHrMaxInclineAdj!!,
-            service.getString(R.string.settings_max_incline_adj), spinnerPowerMaxInclineAdj!!
+            service.getString(R.string.settings_max_incline_adj), fieldHrMaxInclineAdj!!.container,
+            service.getString(R.string.settings_max_incline_adj), fieldPowerMaxInclineAdj!!.container
         ))
 
         scrollView.addView(content)
@@ -2658,9 +3076,8 @@ class SettingsManager(
             }
         }
 
-        return LinearLayout(service).apply {
+        val column = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
 
             // ===== HR-sensors Section =====
             val hrSensorsHeader = TextView(service).apply {
@@ -2690,59 +3107,55 @@ class SettingsManager(
             }
             addView(checkCalcHrEnabled)
 
-            // EMA alpha spinner for calc HR (0.01-1.0, step 0.01)
-            spinnerCalcHrEmaAlpha = TouchSpinner(service).apply {
-                minValue = 0.01
-                maxValue = 1.0
-                step = 0.01
-                format = TouchSpinner.Format.DECIMAL_2
-                suffix = ""
-                value = state.calcHrEmaAlpha
-                isEnabled = state.calcHrEnabled
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
+            fieldCalcHrEmaAlpha = createDecimalField(
+                tabIndex = 6,
+                value = state.calcHrEmaAlpha,
+                min = SettingsNumberInput.CALC_HR_EMA_MIN,
+                max = SettingsNumberInput.CALC_HR_EMA_MAX,
+                decimals = 2,
+                suffix = null,
+                compact = false
+            )
             addView(createSettingsRow(
                 service.getString(R.string.settings_calc_hr_ema_alpha),
-                spinnerCalcHrEmaAlpha!!
+                fieldCalcHrEmaAlpha!!.container
             ))
 
-            // Artifact threshold spinner for calc HR (0-50%, step 1, 0=disabled)
-            spinnerCalcHrArtifactThreshold = TouchSpinner(service).apply {
-                minValue = 0.0
-                maxValue = 50.0
-                step = 1.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = "%"
-                value = state.calcHrArtifactThreshold
-                isEnabled = state.calcHrEnabled
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
+            fieldCalcHrArtifactThreshold = createIntField(
+                tabIndex = 6,
+                value = state.calcHrArtifactThreshold.toInt(),
+                min = SettingsNumberInput.CALC_HR_ARTIFACT_MIN.toInt(),
+                max = SettingsNumberInput.CALC_HR_ARTIFACT_MAX.toInt(),
+                suffix = "%",
+                compact = false
+            )
             addView(createSettingsRow(
                 service.getString(R.string.settings_calc_hr_artifact_threshold),
-                spinnerCalcHrArtifactThreshold!!
+                fieldCalcHrArtifactThreshold!!.container
             ))
 
-            // Median window spinner for calc HR (3-21, step 2, odd numbers only)
-            spinnerCalcHrMedianWindow = TouchSpinner(service).apply {
-                minValue = 3.0
-                maxValue = 21.0
-                step = 2.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = ""
-                value = state.calcHrMedianWindow.toDouble()
-                isEnabled = state.calcHrEnabled
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
+            calcHrMedianOptions = intOptionsIncluding(
+                SettingsNumberInput.oddMedianOptions(),
+                state.calcHrMedianWindow
+            )
+            dropdownCalcHrMedianWindow = createBoundDropdown(
+                labels = calcHrMedianOptions.map { it.toString() },
+                initialIndex = calcHrMedianOptions.indexOf(state.calcHrMedianWindow).coerceAtLeast(0),
+                compact = false,
+                widthPx = spinnerWidth
+            ) { }
             addView(createSettingsRow(
                 service.getString(R.string.settings_calc_hr_median_window),
-                spinnerCalcHrMedianWindow!!
+                dropdownCalcHrMedianWindow!!.view
             ))
 
-            // Toggle spinner enabled state with checkbox
+            setBoundFieldEnabled(fieldCalcHrEmaAlpha, state.calcHrEnabled)
+            setBoundFieldEnabled(fieldCalcHrArtifactThreshold, state.calcHrEnabled)
+            dropdownCalcHrMedianWindow?.setEnabled(state.calcHrEnabled)
             checkCalcHrEnabled!!.setOnCheckedChangeListener { _, isChecked ->
-                spinnerCalcHrEmaAlpha?.isEnabled = isChecked
-                spinnerCalcHrArtifactThreshold?.isEnabled = isChecked
-                spinnerCalcHrMedianWindow?.isEnabled = isChecked
+                setBoundFieldEnabled(fieldCalcHrEmaAlpha, isChecked)
+                setBoundFieldEnabled(fieldCalcHrArtifactThreshold, isChecked)
+                dropdownCalcHrMedianWindow?.setEnabled(isChecked)
             }
 
             // ===== Divider =====
@@ -2770,65 +3183,71 @@ class SettingsManager(
             }
             addView(dfaHeader)
 
-            // Window Duration spinner (30-300 sec, step 10)
-            spinnerDfaWindowDuration = TouchSpinner(service).apply {
-                minValue = 30.0
-                maxValue = 300.0
-                step = 10.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = service.getString(R.string.unit_seconds)
-                value = state.dfaWindowDurationSec.toDouble()
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
+            fieldDfaWindowDuration = createIntField(
+                tabIndex = 6,
+                value = state.dfaWindowDurationSec,
+                min = SettingsNumberInput.DFA_WINDOW_MIN,
+                max = SettingsNumberInput.DFA_WINDOW_MAX,
+                suffix = service.getString(R.string.unit_seconds),
+                compact = false
+            )
             addView(createSettingsRow(
                 service.getString(R.string.settings_dfa_window_duration),
-                spinnerDfaWindowDuration!!
+                fieldDfaWindowDuration!!.container
             ))
 
-            // Artifact Threshold spinner (1-50%, step 1)
-            spinnerDfaArtifactThreshold = TouchSpinner(service).apply {
-                minValue = 1.0
-                maxValue = 50.0
-                step = 1.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = "%"
-                value = state.dfaArtifactThreshold
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
+            fieldDfaArtifactThreshold = createIntField(
+                tabIndex = 6,
+                value = state.dfaArtifactThreshold.toInt(),
+                min = SettingsNumberInput.DFA_ARTIFACT_MIN.toInt(),
+                max = SettingsNumberInput.DFA_ARTIFACT_MAX.toInt(),
+                suffix = "%",
+                compact = false
+            )
             addView(createSettingsRow(
                 service.getString(R.string.settings_dfa_artifact_threshold),
-                spinnerDfaArtifactThreshold!!
+                fieldDfaArtifactThreshold!!.container
             ))
 
-            // Median Window spinner (3-21, step 2 — odd numbers only)
-            spinnerDfaMedianWindow = TouchSpinner(service).apply {
-                minValue = 3.0
-                maxValue = 21.0
-                step = 2.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = ""
-                value = state.dfaMedianWindow.toDouble()
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
+            dfaMedianOptions = intOptionsIncluding(
+                SettingsNumberInput.oddMedianOptions(),
+                state.dfaMedianWindow
+            )
+            dropdownDfaMedianWindow = createBoundDropdown(
+                labels = dfaMedianOptions.map { it.toString() },
+                initialIndex = dfaMedianOptions.indexOf(state.dfaMedianWindow).coerceAtLeast(0),
+                compact = false,
+                widthPx = spinnerWidth
+            ) { }
             addView(createSettingsRow(
                 service.getString(R.string.settings_dfa_median_window),
-                spinnerDfaMedianWindow!!
+                dropdownDfaMedianWindow!!.view
             ))
 
-            // EMA Smoothing spinner (0.0-1.0, step 0.05)
-            spinnerDfaEmaAlpha = TouchSpinner(service).apply {
-                minValue = 0.05
-                maxValue = 1.0
-                step = 0.05
-                format = TouchSpinner.Format.DECIMAL_2
-                suffix = ""
-                value = state.dfaEmaAlpha
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
+            fieldDfaEmaAlpha = createDecimalField(
+                tabIndex = 6,
+                value = state.dfaEmaAlpha,
+                min = SettingsNumberInput.DFA_EMA_MIN,
+                max = SettingsNumberInput.DFA_EMA_MAX,
+                decimals = 2,
+                suffix = null,
+                compact = false
+            )
             addView(createSettingsRow(
                 service.getString(R.string.settings_dfa_ema_alpha),
-                spinnerDfaEmaAlpha!!
+                fieldDfaEmaAlpha!!.container
             ))
+        }
+
+        return ScrollView(service).apply {
+            visibility = View.GONE
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+            addView(column)
         }
     }
 
@@ -2840,7 +3259,6 @@ class SettingsManager(
         val textColor = ContextCompat.getColor(service, R.color.text_primary)
         val rowSpacing = service.resources.getDimensionPixelSize(R.dimen.settings_row_spacing)
         val labelWidth = service.resources.getDimensionPixelSize(R.dimen.settings_label_width)
-        val spinnerWidth = service.resources.getDimensionPixelSize(R.dimen.settings_spinner_width)
 
         fun createSettingsRow(labelText: String, control: View): LinearLayout {
             return LinearLayout(service).apply {
@@ -2867,18 +3285,17 @@ class SettingsManager(
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
 
-            spinnerZoomTimeframe = TouchSpinner(service).apply {
-                minValue = 1.0
-                maxValue = 60.0
-                step = 1.0
-                format = TouchSpinner.Format.INTEGER
-                suffix = service.getString(R.string.settings_chart_zoom_timeframe_suffix)
-                value = state.chartZoomTimeframeMinutes.toDouble()
-                layoutParams = LinearLayout.LayoutParams(spinnerWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
+            fieldZoomTimeframe = createIntField(
+                tabIndex = 7,
+                value = state.chartZoomTimeframeMinutes,
+                min = SettingsNumberInput.CHART_ZOOM_MIN,
+                max = SettingsNumberInput.CHART_ZOOM_MAX,
+                suffix = service.getString(R.string.settings_chart_zoom_timeframe_suffix),
+                compact = false
+            )
             addView(createSettingsRow(
                 service.getString(R.string.settings_chart_zoom_timeframe),
-                spinnerZoomTimeframe!!
+                fieldZoomTimeframe!!.container
             ))
 
             val timeoutInput = createProfileInput(
@@ -3157,7 +3574,11 @@ class SettingsManager(
     /**
      * Save current slider values to SharedPreferences and state.
      */
-    private fun saveSettings() {
+    private fun saveSettings(): Boolean {
+        settingsDialogView?.let { OverlayHelper.hideSoftKeyboard(it) }
+        dismissOverlayDropdowns()
+        if (!validateBoundFields()) return false
+
         // Save username if changed (non-Guest only)
         editUsername?.let { field ->
             val activeProfile = ProfileManager.getActiveProfile(service)
@@ -3179,21 +3600,20 @@ class SettingsManager(
             }
         }
 
-        // Save speed calibration from sliders (manual coefficients)
-        sliderSlopeA?.getValue()?.let { a ->
-            state.paceCoefficient = a
-        }
-        sliderOffsetB?.let {
-            state.speedCalibrationB = canonicalInterceptKph()
-        }
+        // Save speed calibration from the slope/offset fields (kept in sync with the sliders)
+        fieldSlope?.let { state.paceCoefficient = it.canonical }
+            ?: sliderSlopeA?.getValue()?.let { a -> state.paceCoefficient = a }
+        fieldOffset?.let { state.speedCalibrationB = it.canonical }
+            ?: sliderOffsetB?.let { state.speedCalibrationB = canonicalInterceptKph() }
         state.speedCalibrationAuto = checkAutoCalibrate?.isChecked ?: state.speedCalibrationAuto
-        spinnerRunWindow?.let { state.speedCalibrationRunWindow = it.value.toInt() }
-        spinnerDegree?.let { state.speedCalibrationDegree = it.value.toInt() }
+        fieldRunWindow?.let { state.speedCalibrationRunWindow = it.canonical.toInt() }
+        dropdownDegree?.let { state.speedCalibrationDegree = currentDegree() }
         Log.d(TAG, "Speed calibration saved: a=${state.paceCoefficient}, b=${state.speedCalibrationB}, auto=${state.speedCalibrationAuto}, degree=${state.speedCalibrationDegree}, window=${state.speedCalibrationRunWindow}")
 
-        // Save incline adjustment from spinner
-        spinnerInclineAdjustment?.let { spinner ->
-            state.inclineAdjustment = spinner.value
+        dropdownInclineAdjustment?.let {
+            state.inclineAdjustment = selectedDropdownValue(
+                it, inclineAdjustmentOptions, state.inclineAdjustment
+            )
             Log.d(TAG, "Incline adjustment saved: ${state.inclineAdjustment}%")
         }
 
@@ -3229,8 +3649,8 @@ class SettingsManager(
         }
 
         // Save LTHR and FTP from Zones tab
-        spinnerLthr?.let { state.userLthrBpm = it.value.toInt() }
-        spinnerFtp?.let { state.userFtpWatts = it.value.toInt() }
+        fieldLthr?.let { state.userLthrBpm = it.canonical.toInt() }
+        fieldFtp?.let { state.userFtpWatts = it.canonical.toInt() }
 
         // Save HR zones from slider (zone start percentages)
         settingsHrZoneSlider?.getZonesPercent()?.let { zones ->
@@ -3260,32 +3680,42 @@ class SettingsManager(
         state.invalidateHrZoneCaches()
         state.invalidatePowerZoneCaches()
 
-        // Save HR auto-adjust parameters from spinners
-        spinnerHrTrendWindow?.let { state.hrTrendWindowSeconds = it.value.toInt() }
-        spinnerHrTrendThreshold?.let { state.hrTrendThreshold = it.value }
-        spinnerHrSettlingTime?.let { state.hrSettlingTimeSeconds = it.value.toInt() }
-        spinnerHrOutOfRangeHold?.let { state.hrOutOfRangeHoldSeconds = it.value.toInt() }
-        spinnerHrAdjCooldown?.let { state.hrMinTimeBetweenAdjSeconds = it.value.toInt() }
-        state.hrSpeedAdjustmentKph = savedSpeedKph(spinnerHrSpeedAdj, state.hrSpeedAdjustmentKph)
-        state.hrSpeedUrgentAdjustmentKph = savedSpeedKph(spinnerHrSpeedUrgentAdj, state.hrSpeedUrgentAdjustmentKph)
-        spinnerHrInclineAdj?.let { state.hrInclineAdjustmentPercent = it.value }
-        spinnerHrInclineUrgentAdj?.let { state.hrInclineUrgentAdjustmentPercent = it.value }
-        spinnerHrUrgentThreshold?.let { state.hrUrgentAboveThresholdBpm = it.value.toInt() }
-        state.hrMaxSpeedAdjustmentKph = savedSpeedKph(spinnerHrMaxSpeedAdj, state.hrMaxSpeedAdjustmentKph)
-        spinnerHrMaxInclineAdj?.let { state.hrMaxInclineAdjustmentPercent = it.value }
+        fieldHrTrendWindow?.let { state.hrTrendWindowSeconds = it.canonical.toInt() }
+        dropdownHrTrendThreshold?.let {
+            state.hrTrendThreshold = selectedDropdownValue(
+                it, hrTrendThresholdOptions, state.hrTrendThreshold
+            )
+        }
+        fieldHrSettlingTime?.let { state.hrSettlingTimeSeconds = it.canonical.toInt() }
+        fieldHrOutOfRangeHold?.let { state.hrOutOfRangeHoldSeconds = it.canonical.toInt() }
+        fieldHrAdjCooldown?.let { state.hrMinTimeBetweenAdjSeconds = it.canonical.toInt() }
+        fieldHrSpeedAdj?.let { state.hrSpeedAdjustmentKph = it.canonical }
+        fieldHrSpeedUrgentAdj?.let { state.hrSpeedUrgentAdjustmentKph = it.canonical }
+        dropdownHrInclineAdj?.let {
+            state.hrInclineAdjustmentPercent = selectedDropdownValue(
+                it, hrInclineAdjOptions, state.hrInclineAdjustmentPercent
+            )
+        }
+        fieldHrInclineUrgentAdj?.let { state.hrInclineUrgentAdjustmentPercent = it.canonical }
+        fieldHrUrgentThreshold?.let { state.hrUrgentAboveThresholdBpm = it.canonical.toInt() }
+        fieldHrMaxSpeedAdj?.let { state.hrMaxSpeedAdjustmentKph = it.canonical }
+        fieldHrMaxInclineAdj?.let { state.hrMaxInclineAdjustmentPercent = it.canonical }
 
-        // Save Power auto-adjust parameters from spinners
-        spinnerPowerTrendWindow?.let { state.powerTrendWindowSeconds = it.value.toInt() }
-        spinnerPowerTrendThreshold?.let { state.powerTrendThreshold = it.value }
-        spinnerPowerSettlingTime?.let { state.powerSettlingTimeSeconds = it.value.toInt() }
-        spinnerPowerAdjCooldown?.let { state.powerMinTimeBetweenAdjSeconds = it.value.toInt() }
-        state.powerSpeedAdjustmentKph = savedSpeedKph(spinnerPowerSpeedAdj, state.powerSpeedAdjustmentKph)
-        state.powerSpeedUrgentAdjustmentKph = savedSpeedKph(spinnerPowerSpeedUrgentAdj, state.powerSpeedUrgentAdjustmentKph)
-        spinnerPowerInclineAdj?.let { state.powerInclineAdjustmentPercent = it.value }
-        spinnerPowerInclineUrgentAdj?.let { state.powerInclineUrgentAdjustmentPercent = it.value }
-        spinnerPowerUrgentThreshold?.let { state.powerUrgentAboveThresholdWatts = it.value.toInt() }
-        state.powerMaxSpeedAdjustmentKph = savedSpeedKph(spinnerPowerMaxSpeedAdj, state.powerMaxSpeedAdjustmentKph)
-        spinnerPowerMaxInclineAdj?.let { state.powerMaxInclineAdjustmentPercent = it.value }
+        fieldPowerTrendWindow?.let { state.powerTrendWindowSeconds = it.canonical.toInt() }
+        fieldPowerTrendThreshold?.let { state.powerTrendThreshold = it.canonical }
+        fieldPowerSettlingTime?.let { state.powerSettlingTimeSeconds = it.canonical.toInt() }
+        fieldPowerAdjCooldown?.let { state.powerMinTimeBetweenAdjSeconds = it.canonical.toInt() }
+        fieldPowerSpeedAdj?.let { state.powerSpeedAdjustmentKph = it.canonical }
+        fieldPowerSpeedUrgentAdj?.let { state.powerSpeedUrgentAdjustmentKph = it.canonical }
+        dropdownPowerInclineAdj?.let {
+            state.powerInclineAdjustmentPercent = selectedDropdownValue(
+                it, powerInclineAdjOptions, state.powerInclineAdjustmentPercent
+            )
+        }
+        fieldPowerInclineUrgentAdj?.let { state.powerInclineUrgentAdjustmentPercent = it.canonical }
+        fieldPowerUrgentThreshold?.let { state.powerUrgentAboveThresholdWatts = it.canonical.toInt() }
+        fieldPowerMaxSpeedAdj?.let { state.powerMaxSpeedAdjustmentKph = it.canonical }
+        fieldPowerMaxInclineAdj?.let { state.powerMaxInclineAdjustmentPercent = it.canonical }
 
         // Save FIT Stryd speed setting
         state.fitUseStrydSpeed = checkFitUseStrydSpeed?.isChecked ?: state.fitUseStrydSpeed
@@ -3301,18 +3731,24 @@ class SettingsManager(
 
         // Save calculated HR settings
         state.calcHrEnabled = checkCalcHrEnabled?.isChecked ?: state.calcHrEnabled
-        spinnerCalcHrEmaAlpha?.let { state.calcHrEmaAlpha = it.value }
-        spinnerCalcHrArtifactThreshold?.let { state.calcHrArtifactThreshold = it.value }
-        spinnerCalcHrMedianWindow?.let { state.calcHrMedianWindow = it.value.toInt() }
+        fieldCalcHrEmaAlpha?.let { state.calcHrEmaAlpha = it.canonical }
+        fieldCalcHrArtifactThreshold?.let { state.calcHrArtifactThreshold = it.canonical }
+        dropdownCalcHrMedianWindow?.let {
+            state.calcHrMedianWindow = calcHrMedianOptions.getOrElse(it.selectedIndex) {
+                state.calcHrMedianWindow
+            }
+        }
 
-        // Save DFA alpha1 settings from spinners
-        spinnerDfaWindowDuration?.let { state.dfaWindowDurationSec = it.value.toInt() }
-        spinnerDfaArtifactThreshold?.let { state.dfaArtifactThreshold = it.value }
-        spinnerDfaMedianWindow?.let { state.dfaMedianWindow = it.value.toInt() }
-        spinnerDfaEmaAlpha?.let { state.dfaEmaAlpha = it.value }
+        fieldDfaWindowDuration?.let { state.dfaWindowDurationSec = it.canonical.toInt() }
+        fieldDfaArtifactThreshold?.let { state.dfaArtifactThreshold = it.canonical }
+        dropdownDfaMedianWindow?.let {
+            state.dfaMedianWindow = dfaMedianOptions.getOrElse(it.selectedIndex) {
+                state.dfaMedianWindow
+            }
+        }
+        fieldDfaEmaAlpha?.let { state.dfaEmaAlpha = it.canonical }
 
-        // Save chart settings from spinner
-        spinnerZoomTimeframe?.let { state.chartZoomTimeframeMinutes = it.value.toInt() }
+        fieldZoomTimeframe?.let { state.chartZoomTimeframeMinutes = it.canonical.toInt() }
 
         // Save optional HUD button visibility
         state.hudShowControllerButton =
@@ -3451,6 +3887,7 @@ class SettingsManager(
         Log.d(TAG, "VE zones saved: VT1=${state.veZoneVt1}, VT2=${state.veZoneVt2}, VO2 Max=${state.veZoneVo2Max}")
 
         listener?.onSettingsSaved()
+        return true
     }
 
     /**
@@ -3467,6 +3904,7 @@ class SettingsManager(
      */
     fun removeDialog() {
         dismissDeleteUserDialog()
+        dismissOverlayDropdowns()
         settingsDialogView?.let {
             OverlayHelper.hideSoftKeyboard(it)
             try {
@@ -3485,13 +3923,17 @@ class SettingsManager(
         calibrationScope?.cancel()
         calibrationScope = null
         checkAutoCalibrate = null
-        spinnerRunWindow = null
+        dropdownDegree = null
+        fieldRunWindow = null
         calibrationChart = null
         sliderSlopeA = null
         sliderOffsetB = null
+        fieldSlope = null
+        fieldOffset = null
         tvCalibrationEquation = null
         tvCalibrationOffsetLabel = null
         cachedCalibrationPoints = emptyList()
+        dropdownInclineAdjustment = null
         checkFitUseStrydSpeed = null
         settingsHrZoneSlider = null
         settingsPowerZoneSlider = null
@@ -3521,36 +3963,33 @@ class SettingsManager(
         buttonMetric = null
         buttonImperial = null
 
-        // Clean up zones tab controls
-        spinnerLthr = null
-        spinnerFtp = null
+        fieldLthr = null
+        fieldFtp = null
 
-        // Clean up HR auto-adjust spinners
-        spinnerHrTrendWindow = null
-        spinnerHrTrendThreshold = null
-        spinnerHrSettlingTime = null
-        spinnerHrOutOfRangeHold = null
-        spinnerHrAdjCooldown = null
-        spinnerHrSpeedAdj = null
-        spinnerHrSpeedUrgentAdj = null
-        spinnerHrInclineAdj = null
-        spinnerHrInclineUrgentAdj = null
-        spinnerHrUrgentThreshold = null
-        spinnerHrMaxSpeedAdj = null
-        spinnerHrMaxInclineAdj = null
+        fieldHrTrendWindow = null
+        dropdownHrTrendThreshold = null
+        fieldHrSettlingTime = null
+        fieldHrOutOfRangeHold = null
+        fieldHrAdjCooldown = null
+        fieldHrSpeedAdj = null
+        fieldHrSpeedUrgentAdj = null
+        dropdownHrInclineAdj = null
+        fieldHrInclineUrgentAdj = null
+        fieldHrUrgentThreshold = null
+        fieldHrMaxSpeedAdj = null
+        fieldHrMaxInclineAdj = null
 
-        // Clean up Power auto-adjust spinners
-        spinnerPowerTrendWindow = null
-        spinnerPowerTrendThreshold = null
-        spinnerPowerSettlingTime = null
-        spinnerPowerAdjCooldown = null
-        spinnerPowerSpeedAdj = null
-        spinnerPowerSpeedUrgentAdj = null
-        spinnerPowerInclineAdj = null
-        spinnerPowerInclineUrgentAdj = null
-        spinnerPowerUrgentThreshold = null
-        spinnerPowerMaxSpeedAdj = null
-        spinnerPowerMaxInclineAdj = null
+        fieldPowerTrendWindow = null
+        fieldPowerTrendThreshold = null
+        fieldPowerSettlingTime = null
+        fieldPowerAdjCooldown = null
+        fieldPowerSpeedAdj = null
+        fieldPowerSpeedUrgentAdj = null
+        dropdownPowerInclineAdj = null
+        fieldPowerInclineUrgentAdj = null
+        fieldPowerUrgentThreshold = null
+        fieldPowerMaxSpeedAdj = null
+        fieldPowerMaxInclineAdj = null
 
         // Clean up FIT Export tab controls
         editFitManufacturer = null
@@ -3560,22 +3999,21 @@ class SettingsManager(
         checkGarminAutoUpload = null
         btnGarminLogin = null
 
-        // Clean up Calculated HR controls
         checkCalcHrEnabled = null
-        spinnerCalcHrEmaAlpha = null
-        spinnerCalcHrArtifactThreshold = null
-        spinnerCalcHrMedianWindow = null
+        fieldCalcHrEmaAlpha = null
+        fieldCalcHrArtifactThreshold = null
+        dropdownCalcHrMedianWindow = null
 
-        // Clean up DFA Alpha1 tab controls
-        spinnerDfaWindowDuration = null
-        spinnerDfaArtifactThreshold = null
-        spinnerDfaMedianWindow = null
-        spinnerDfaEmaAlpha = null
+        fieldDfaWindowDuration = null
+        fieldDfaArtifactThreshold = null
+        dropdownDfaMedianWindow = null
+        fieldDfaEmaAlpha = null
 
-        // Clean up Chart tab controls
-        spinnerZoomTimeframe = null
+        fieldZoomTimeframe = null
         checkHudShowControllerButton = null
         checkHudShowScreenshotButton = null
+        boundFields.clear()
+        overlayDropdowns.clear()
         editHudMinimizeTimeout = null
 
         // Clean up FTMS tab controls
