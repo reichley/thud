@@ -79,12 +79,15 @@
             android:background="@color/editor_input_background"
             android:spinnerMode="dropdown" />
 
-        <!-- Pace Spinner container -->
-        <FrameLayout
-            android:id="@+id/containerPace"
+        <!-- Pace dropdown -->
+        <Spinner
+            android:id="@+id/spinnerPace"
             android:layout_width="@dimen/inline_step_pace_width"
             android:layout_height="match_parent"
-            android:layout_marginStart="@dimen/inline_step_padding" />
+            android:layout_marginStart="@dimen/inline_step_padding"
+            android:background="@color/editor_input_background"
+            android:contentDescription="@string/step_pace_dropdown"
+            android:spinnerMode="dropdown" />
 
         <!-- Pace progression toggle -->
         <CheckBox
@@ -97,12 +100,15 @@
             android:layout_marginStart="2dp"
             android:visibility="gone" />
 
-        <!-- End Pace Spinner container (for progression) -->
-        <FrameLayout
-            android:id="@+id/containerPaceEnd"
+        <!-- End pace dropdown (for progression) -->
+        <Spinner
+            android:id="@+id/spinnerPaceEnd"
             android:layout_width="@dimen/inline_step_pace_width"
             android:layout_height="match_parent"
             android:layout_marginStart="@dimen/inline_step_padding"
+            android:background="@color/editor_input_background"
+            android:contentDescription="@string/step_end_pace_dropdown"
+            android:spinnerMode="dropdown"
             android:visibility="gone" />
 
         <!-- Incline Spinner container -->

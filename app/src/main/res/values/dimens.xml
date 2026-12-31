@@ -198,7 +198,7 @@
     <dimen name="inline_step_indent">40dp</dimen>
     <dimen name="inline_step_type_width">90dp</dimen>
     <dimen name="inline_step_duration_width">120dp</dimen>
-    <dimen name="inline_step_pace_width">92dp</dimen>
+    <dimen name="inline_step_pace_width">112dp</dimen>
     <dimen name="inline_step_incline_width">76dp</dimen>
     <dimen name="typed_entry_padding">4dp</dimen>
 

@@ -26,6 +26,7 @@ import io.github.avikulin.thud.domain.model.EarlyEndCondition
 import io.github.avikulin.thud.domain.model.StepType
 import io.github.avikulin.thud.ui.components.DualKnobZoneSlider
 import io.github.avikulin.thud.ui.components.TypedEntryField
+import io.github.avikulin.thud.util.PaceDropdownOptions
 import io.github.avikulin.thud.util.Units
 import io.github.avikulin.thud.util.WorkoutStepInput
 
@@ -154,8 +155,6 @@ class InlineStepAdapter(
     val hrZone5Start: Int get() = kotlin.math.round(hrZone5StartPercent * userLthrBpm / 100.0).toInt()
 
     // Treadmill capabilities (should be set from settings before use)
-    var treadmillMinPaceSeconds = 180    // 3:00/km (20 kph)
-    var treadmillMaxPaceSeconds = 3600   // 60:00/km (1 kph)
     var treadmillMinIncline = -3.0
     var treadmillMaxIncline = 15.0
     var treadmillInclineStep = 0.5
@@ -335,10 +334,10 @@ class InlineStepAdapter(
         // Type spinner
         private val spinnerType: Spinner = itemView.findViewById(R.id.spinnerType)
 
-        // Pace/Incline containers
-        private val containerPace: FrameLayout = itemView.findViewById(R.id.containerPace)
+        // Pace/Incline controls
+        private val spinnerPace: Spinner = itemView.findViewById(R.id.spinnerPace)
         private val cbPaceProgression: CheckBox = itemView.findViewById(R.id.cbPaceProgression)
-        private val containerPaceEnd: FrameLayout = itemView.findViewById(R.id.containerPaceEnd)
+        private val spinnerPaceEnd: Spinner = itemView.findViewById(R.id.spinnerPaceEnd)
         private val containerIncline: FrameLayout = itemView.findViewById(R.id.containerIncline)
 
         // Duration type
@@ -370,8 +369,10 @@ class InlineStepAdapter(
         private var currentPosition: Int = -1
         private var isBinding = false
 
-        private var paceField: TypedEntryField? = null
-        private var paceEndField: TypedEntryField? = null
+        private var paceOptions: List<PaceDropdownOptions.Option> = emptyList()
+        private var paceEndOptions: List<PaceDropdownOptions.Option> = emptyList()
+        private var boundPaceIndex = -1
+        private var boundPaceEndIndex = -1
         private var inclineField: TypedEntryField? = null
         private var durationField: TypedEntryField? = null
         private var repeatCountField: TypedEntryField? = null
@@ -380,13 +381,12 @@ class InlineStepAdapter(
 
         init {
             setupSpinnerAdapters()
+            setupPaceSpinners()
             setupButtons()
             createTypedFields()
         }
 
         fun commitPending() {
-            commitOrRestore(paceField)
-            commitOrRestore(paceEndField)
             commitOrRestore(inclineField)
             commitOrRestore(durationField)
             commitOrRestore(repeatCountField)
@@ -599,34 +599,74 @@ class InlineStepAdapter(
             }
         }
 
-        private fun bindPaceField(field: TypedEntryField?, kph: Double, enabled: Boolean = true) {
-            field ?: return
-            if (field.editText.hasFocus() && field.hasUncommittedText()) return
-            field.bind(
-                WorkoutStepInput.formatPace(kph, Units.current),
-                Units.paceSuffix(),
-                enabled
-            )
+        private fun setupPaceSpinners() {
+            spinnerPace.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    applyPaceSelection(position, endPace = false)
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+            spinnerPaceEnd.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    applyPaceSelection(position, endPace = true)
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+
+        private fun bindPaceSpinner(spinner: Spinner, kph: Double, enabled: Boolean, endPace: Boolean) {
+            val options = PaceDropdownOptions.options(Units.current, kph)
+            if (endPace) paceEndOptions = options else paceOptions = options
+            val labels = options.map { it.label }
+            if (!spinnerHasLabels(spinner, labels)) {
+                val adapter = ArrayAdapter(context, R.layout.spinner_item, labels)
+                adapter.setDropDownViewResource(R.layout.spinner_pace_dropdown_item)
+                spinner.adapter = adapter
+            }
+            val index = PaceDropdownOptions.selectedIndex(options, kph)
+            if (endPace) boundPaceEndIndex = index else boundPaceIndex = index
+            spinner.setSelection(index, false)
+            spinner.isEnabled = enabled
+            spinner.alpha = if (enabled) 1f else 0.4f
+        }
+
+        private fun spinnerHasLabels(spinner: Spinner, labels: List<String>): Boolean {
+            val adapter = spinner.adapter ?: return false
+            if (adapter.count != labels.size) return false
+            return labels.indices.all { adapter.getItem(it) == labels[it] }
+        }
+
+        private fun applyPaceSelection(position: Int, endPace: Boolean) {
+            if (isBinding || currentPosition < 0) return
+            val step = currentStep ?: return
+            val options = if (endPace) paceEndOptions else paceOptions
+            val option = options.getOrNull(position) ?: return
+            // Ignore the selection callback that Spinner posts after bind/rebind.
+            if (endPace) {
+                if (position == boundPaceEndIndex) return
+                if (step.paceEndTargetKph == null) return
+                boundPaceEndIndex = position
+                if (option.kph != step.paceEndTargetKph) {
+                    currentStep = step.copy(paceEndTargetKph = option.kph)
+                    onStepChanged(currentPosition, currentStep!!)
+                }
+            } else {
+                if (position == boundPaceIndex) return
+                boundPaceIndex = position
+                if (option.kph != step.paceTargetKph) {
+                    currentStep = step.copy(paceTargetKph = option.kph)
+                    onStepChanged(currentPosition, currentStep!!)
+                }
+            }
         }
 
         private fun createTypedFields() {
-            paceField = TypedEntryField(context).apply {
-                setInputType(InputType.TYPE_CLASS_TEXT)
-                onCommit = { typed -> commitPace(typed, endPace = false) }
-            }
-            containerPace.addView(matchParent(paceField!!))
-
-            paceEndField = TypedEntryField(context).apply {
-                setInputType(InputType.TYPE_CLASS_TEXT)
-                onCommit = { typed -> commitPace(typed, endPace = true) }
-            }
-            containerPaceEnd.addView(matchParent(paceEndField!!))
-
             cbPaceProgression.setOnCheckedChangeListener { _, isChecked ->
                 if (!isBinding && currentPosition >= 0) {
                     commitPending()
                     val step = currentStep ?: return@setOnCheckedChangeListener
-                    paceEndField?.setFieldEnabled(isChecked)
+                    spinnerPaceEnd.isEnabled = isChecked
+                    spinnerPaceEnd.alpha = if (isChecked) 1f else 0.4f
                     val newEndTarget = if (isChecked) step.paceTargetKph else null
                     currentStep = step.copy(paceEndTargetKph = newEndTarget)
                     onStepChanged(currentPosition, currentStep!!)
@@ -734,7 +774,7 @@ class InlineStepAdapter(
 
             // Show all controls for regular steps
             spinnerType.visibility = View.VISIBLE
-            containerPace.visibility = View.VISIBLE
+            spinnerPace.visibility = View.VISIBLE
             containerIncline.visibility = View.VISIBLE
             spinnerDurationType.visibility = View.VISIBLE
             spinnerEarlyEnd.visibility = View.VISIBLE
@@ -751,7 +791,7 @@ class InlineStepAdapter(
                 spinnerType.setSelection(typeIndex)
             }
 
-            bindPaceField(paceField, step.paceTargetKph)
+            bindPaceSpinner(spinnerPace, step.paceTargetKph, enabled = true, endPace = false)
             if (inclineField?.editText?.hasFocus() != true || inclineField?.hasUncommittedText() != true) {
                 inclineField?.bind(
                     WorkoutStepInput.formatIncline(step.inclineTargetPercent),
@@ -761,11 +801,11 @@ class InlineStepAdapter(
 
             // Pace progression
             cbPaceProgression.visibility = View.VISIBLE
-            containerPaceEnd.visibility = View.VISIBLE
+            spinnerPaceEnd.visibility = View.VISIBLE
             val hasProgression = step.paceEndTargetKph != null
             cbPaceProgression.isChecked = hasProgression
             val endKph = if (hasProgression) step.paceEndTargetKph ?: 0.0 else step.paceTargetKph
-            bindPaceField(paceEndField, endKph, enabled = hasProgression)
+            bindPaceSpinner(spinnerPaceEnd, endKph, enabled = hasProgression, endPace = true)
 
             // Duration type spinner
             val durationTypeIndex = durationTypes.indexOf(step.durationType)
@@ -880,9 +920,9 @@ class InlineStepAdapter(
 
             // Hide regular step controls
             spinnerType.visibility = View.GONE
-            containerPace.visibility = View.GONE
+            spinnerPace.visibility = View.GONE
             cbPaceProgression.visibility = View.GONE
-            containerPaceEnd.visibility = View.GONE
+            spinnerPaceEnd.visibility = View.GONE
             containerIncline.visibility = View.GONE
             spinnerDurationType.visibility = View.GONE
             containerDuration.visibility = View.GONE
@@ -910,36 +950,6 @@ class InlineStepAdapter(
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             return field
-        }
-
-        private fun commitPace(typed: String, endPace: Boolean): TypedEntryField.CommitOutcome {
-            if (isBinding || currentPosition < 0) return TypedEntryField.CommitOutcome.Accepted
-            val step = currentStep ?: return TypedEntryField.CommitOutcome.Accepted
-            val current = if (endPace) step.paceEndTargetKph ?: step.paceTargetKph else step.paceTargetKph
-            return when (
-                val parsed = WorkoutStepInput.parsePaceKph(
-                    typed, Units.current, current, treadmillMinPaceSeconds, treadmillMaxPaceSeconds
-                )
-            ) {
-                is WorkoutStepInput.Parse.Ok -> {
-                    if (endPace) {
-                        if (parsed.value != step.paceEndTargetKph) {
-                            currentStep = step.copy(paceEndTargetKph = parsed.value)
-                            onStepChanged(currentPosition, currentStep!!)
-                        }
-                        paceEndField?.bind(WorkoutStepInput.formatPace(parsed.value, Units.current), Units.paceSuffix())
-                    } else {
-                        if (parsed.value != step.paceTargetKph) {
-                            currentStep = step.copy(paceTargetKph = parsed.value)
-                            onStepChanged(currentPosition, currentStep!!)
-                        }
-                        paceField?.bind(WorkoutStepInput.formatPace(parsed.value, Units.current), Units.paceSuffix())
-                    }
-                    TypedEntryField.CommitOutcome.Accepted
-                }
-                is WorkoutStepInput.Parse.Rejected ->
-                    TypedEntryField.CommitOutcome.Rejected(paceError(parsed.reason))
-            }
         }
 
         private fun commitIncline(typed: String): TypedEntryField.CommitOutcome {
@@ -1023,12 +1033,6 @@ class InlineStepAdapter(
                 is WorkoutStepInput.Parse.Rejected ->
                     TypedEntryField.CommitOutcome.Rejected(repeatError(parsed.reason))
             }
-        }
-
-        private fun paceError(reason: WorkoutStepInput.Reason): String = when (reason) {
-            WorkoutStepInput.Reason.BLANK -> context.getString(R.string.typed_entry_blank)
-            WorkoutStepInput.Reason.OUT_OF_RANGE -> context.getString(R.string.typed_entry_pace_range)
-            else -> context.getString(R.string.typed_entry_invalid)
         }
 
         private fun durationError(reason: WorkoutStepInput.Reason): String = when (reason) {
