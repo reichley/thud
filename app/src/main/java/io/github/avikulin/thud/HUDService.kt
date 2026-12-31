@@ -48,6 +48,8 @@ import io.github.avikulin.thud.service.HudMinimizeController
 import io.github.avikulin.thud.service.HudRestoreHandleManager
 import io.github.avikulin.thud.service.KeepScreenOnManager
 import io.github.avikulin.thud.service.KeepScreenOnPolicy
+import io.github.avikulin.thud.service.SensorConnectionPolicy
+import io.github.avikulin.thud.service.SensorIdleController
 import io.github.avikulin.thud.service.HrSensorManager
 import io.github.avikulin.thud.service.OverlayHelper
 import io.github.avikulin.thud.service.BeltPhase
@@ -326,18 +328,29 @@ class HUDService : Service(),
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     Log.d(TAG, "Screen off - disconnecting BLE sensors to save battery")
-                    hrSensorManager.disconnectAll()
-                    strydManager.disconnect()
-                    tymewearManager.disconnect()
+                    if (::sensorIdleController.isInitialized) {
+                        sensorIdleController.onScreenOff()
+                    } else {
+                        hrSensorManager.disconnectAll()
+                        strydManager.disconnect()
+                        tymewearManager.disconnect()
+                    }
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    Log.d(TAG, "Screen on - reconnecting BLE sensors")
-                    connectSavedBluetoothSensors()
+                    Log.d(TAG, "Screen on - refreshing BLE sensor session")
+                    if (::sensorIdleController.isInitialized) {
+                        sensorIdleController.onScreenOn(
+                            beltState = state.treadmillWorkoutState,
+                            runOrWorkoutActive = sensorRunOrWorkoutActive(),
+                            dialogOpen = sensorDialogOpen()
+                        )
+                    }
                 }
             }
         }
     }
     private var screenReceiverRegistered = false
+    private lateinit var sensorIdleController: SensorIdleController
     /** Prompt for Nearby devices at most once per process unless the user opens the sensor dialog. */
     private var bluetoothPermissionPrompted = false
     private var bluetoothPermissionRequestInFlight = false
@@ -594,7 +607,7 @@ class HUDService : Service(),
         tymewearManager = TymewearManager(this, state)
         tymewearManager.listener = this
         tymewearManager.initialize()
-        connectSavedBluetoothSensors()
+        initializeSensorIdleController()
 
         // Register screen state receiver to disconnect BLE when screen off (saves sensor battery)
         val screenFilter = IntentFilter().apply {
@@ -710,11 +723,13 @@ class HUDService : Service(),
                 bluetoothPermissionPrompted = true
                 val granted = intent.getBooleanExtra(EXTRA_BLUETOOTH_GRANTED, false)
                 if (granted) {
-                    Log.d(TAG, "Bluetooth permissions granted — connecting saved sensors")
-                    connectSavedBluetoothSensors()
-                    if (intent.getBooleanExtra(EXTRA_SHOW_SENSOR_DIALOG, false) &&
-                        ::bluetoothSensorDialogManager.isInitialized
-                    ) {
+                    val showSensorDialog = intent.getBooleanExtra(EXTRA_SHOW_SENSOR_DIALOG, false)
+                    if (showSensorDialog && ::sensorIdleController.isInitialized) {
+                        sensorIdleController.onUserRequestedSensors(dialogOpen = true)
+                    } else {
+                        refreshSensorSession()
+                    }
+                    if (showSensorDialog && ::bluetoothSensorDialogManager.isInitialized) {
                         bluetoothSensorDialogManager.showDialog()
                     }
                 } else {
@@ -842,6 +857,9 @@ class HUDService : Service(),
         workoutDataExported = false  // Reset export flag for new session
         lastWorkoutName = null  // Clear stored workout name
         lastTrainingMetricsUpdateMs = 0  // Reset to trigger immediate update
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onRunStarted()
+        }
 
         // Update screenshot manager with new run info (if enabled, it keeps taking screenshots)
         val workoutName = workoutEngineManager.getCurrentWorkout()?.name ?: getString(R.string.free_run_name)
@@ -906,6 +924,9 @@ class HUDService : Service(),
         // Crash-recovery file is cleared only after a confirmed FIT write,
         // an intentional too-short skip, or when a new run overwrites it.
         stopPersistence()
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onRunEnded()
+        }
     }
 
     /**
@@ -1750,7 +1771,7 @@ class HUDService : Service(),
 
         if (!preserveBluetoothSensors) {
             maybeRequestBluetoothPermissions(showSensorDialog = false)
-            connectSavedBluetoothSensors()
+            refreshSensorSession()
         }
         hudDisplayManager.showHud()
         // Restore subtitles in case sensors connected before the HUD was inflated
@@ -1780,6 +1801,7 @@ class HUDService : Service(),
     }
 
     private fun hideHud() {
+        val sensorDialogWasOpen = sensorDialogOpen()
         // Close any open popups and dialogs first
         popupManager.closeAllPopups()
         settingsManager.removeDialog()
@@ -1803,6 +1825,9 @@ class HUDService : Service(),
 
         hudDisplayManager.hideHud()
         updateNotification()
+        if (sensorDialogWasOpen && ::sensorIdleController.isInitialized) {
+            sensorIdleController.onSensorDialogClosed()
+        }
     }
 
     /**
@@ -1840,6 +1865,49 @@ class HUDService : Service(),
         }
     }
 
+    private fun initializeSensorIdleController() {
+        sensorIdleController = SensorIdleController(
+            timeoutMs = { SensorConnectionPolicy.timeoutMs(state.sensorIdleTimeoutMinutes) },
+            nowMs = { System.currentTimeMillis() },
+            schedule = { delayMs, task ->
+                val runnable = Runnable { task() }
+                mainHandler.postDelayed(runnable, delayMs)
+                runnable
+            },
+            cancel = { token -> mainHandler.removeCallbacks(token as Runnable) },
+            onConnect = { connectSavedBluetoothSensors() },
+            onDisconnect = { disconnectSensorsForIdleSession() }
+        )
+    }
+
+    private fun refreshSensorSession() {
+        if (!::sensorIdleController.isInitialized) return
+        sensorIdleController.refresh()
+        // Permission grants and HUD show can land after the controller already
+        // marked the session active, so retry the actual GATT connects here.
+        if (sensorIdleController.sessionActive) {
+            connectSavedBluetoothSensors()
+        }
+    }
+
+    private fun sensorDialogOpen(): Boolean {
+        return ::bluetoothSensorDialogManager.isInitialized &&
+            bluetoothSensorDialogManager.isDialogVisible
+    }
+
+    private fun sensorRunOrWorkoutActive(): Boolean {
+        if (::workoutEngineManager.isInitialized) {
+            val engine = workoutEngineManager.getState()
+            if (engine is WorkoutExecutionState.Running || engine is WorkoutExecutionState.Paused) {
+                return true
+            }
+        }
+        if (workoutRecorder.isRecording) {
+            return true
+        }
+        return SensorConnectionPolicy.beltInUse(state.treadmillWorkoutState)
+    }
+
     private fun connectSavedBluetoothSensors() {
         if (!::hrSensorManager.isInitialized ||
             !::strydManager.isInitialized ||
@@ -1849,11 +1917,48 @@ class HUDService : Service(),
         }
         if (!BluetoothPermissions.hasScanAndConnect(this)) {
             Log.w(TAG, "Skipping BLE auto-connect — Bluetooth permissions missing")
+            state.bleSensorSessionActive = false
             return
         }
+        state.bleSensorSessionActive = true
         hrSensorManager.autoConnect()
         strydManager.autoConnect()
         tymewearManager.autoConnect()
+    }
+
+    private fun disconnectSensorsForIdleSession() {
+        state.bleSensorSessionActive = false
+        if (::hrSensorManager.isInitialized) hrSensorManager.disconnectAll()
+        if (::strydManager.isInitialized) strydManager.disconnect()
+        if (::tymewearManager.isInitialized) tymewearManager.disconnect()
+        clearIdleSensorReadings()
+    }
+
+    private fun clearIdleSensorReadings() {
+        state.connectedHrSensors.clear()
+        state.hrSensorConnected = false
+        state.currentHeartRateBpm = 0.0
+        state.currentPowerWatts = 0.0
+        state.currentRawPowerWatts = 0.0
+        state.currentCadenceSpm = 0
+        state.currentStrydSpeedKph = 0.0
+        state.strydConnected = false
+        if (::hudDisplayManager.isInitialized) {
+            hudDisplayManager.updateHeartRate(0.0)
+            hudDisplayManager.updateHrSensorStatus(false, false)
+            hudDisplayManager.updateHrSubtitle("")
+            hudDisplayManager.updateDfaSensorStatus(false)
+            if (::strydManager.isInitialized) {
+                hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), false, false)
+            }
+            if (::tymewearManager.isInitialized) {
+                hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), false, false)
+            }
+        }
+    }
+
+    private fun shouldAcceptLiveData(): Boolean {
+        return SensorConnectionPolicy.shouldAcceptLiveData(state.bleSensorSessionActive)
     }
 
     private fun maybeRequestBluetoothPermissions(showSensorDialog: Boolean) {
@@ -1871,7 +1976,14 @@ class HUDService : Service(),
             maybeRequestBluetoothPermissions(showSensorDialog = true)
             return
         }
+        val opening = !bluetoothSensorDialogManager.isDialogVisible
+        if (opening && ::sensorIdleController.isInitialized) {
+            sensorIdleController.onUserRequestedSensors(dialogOpen = true)
+        }
         bluetoothSensorDialogManager.toggleDialog()
+        if (!opening && ::sensorIdleController.isInitialized) {
+            sensorIdleController.onSensorDialogClosed()
+        }
     }
 
     private fun openWorkoutLibrary() {
@@ -2880,6 +2992,9 @@ class HUDService : Service(),
         startPersistence()
 
         Log.d(TAG, "Resumed persisted run: type=${persisted.runType}, dataPoints=${persisted.recorderState.dataPoints.size}")
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onRunStarted()
+        }
     }
 
     /**
@@ -3161,6 +3276,9 @@ class HUDService : Service(),
         // Keep screen on while belt is running — prevents BLE sensor drops from screen timeout.
         // Owned by a dedicated overlay so hide-all / X / notification Hide cannot drop the flag.
         keepScreenOnManager.setKeepScreenOn(KeepScreenOnPolicy.shouldKeepScreenOn(workoutState))
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onBeltState(workoutState, sensorRunOrWorkoutActive())
+        }
     }
 
     /**
@@ -3390,6 +3508,7 @@ class HUDService : Service(),
         chartManager.updateThresholds()
         chartManager.updateZoomTimeframe(state.chartZoomTimeframeMinutes)
         updateRecorderUserProfile()
+        refreshSensorSession()
 
         // Only reset DFA calculators if DFA-specific config actually changed
         if (state.dfaWindowDurationSec != lastDfaWindowSec ||
@@ -3522,6 +3641,9 @@ class HUDService : Service(),
     }
 
     override fun onHrBoxClicked() {
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onUserRequestedSensors(dialogOpen = sensorDialogOpen())
+        }
         val wasHrPopupOpen = popupManager.isHrSensorPopupVisible
         popupManager.closeAllPopups()
         settingsManager.removeDialog()
@@ -3543,6 +3665,9 @@ class HUDService : Service(),
     }
 
     override fun onDfaBoxClicked() {
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onUserRequestedSensors(dialogOpen = sensorDialogOpen())
+        }
         val wasDfaPopupOpen = popupManager.isDfaSensorPopupVisible
         popupManager.closeAllPopups()
         settingsManager.removeDialog()
@@ -3569,6 +3694,9 @@ class HUDService : Service(),
     }
 
     override fun onFootPodBoxClicked() {
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onUserRequestedSensors(dialogOpen = sensorDialogOpen())
+        }
         popupManager.closeAllPopups()
         settingsManager.removeDialog()
         hrSensorManager.removeDialog()
@@ -3586,6 +3714,9 @@ class HUDService : Service(),
     }
 
     override fun onBreathingBoxClicked() {
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onUserRequestedSensors(dialogOpen = sensorDialogOpen())
+        }
         popupManager.closeAllPopups()
         settingsManager.removeDialog()
         hrSensorManager.removeDialog()
@@ -3872,6 +4003,10 @@ class HUDService : Service(),
     // ==================== StrydManager.Listener ====================
 
     override fun onStrydConnected(deviceName: String) {
+        if (!shouldAcceptLiveData()) {
+            strydManager.disconnect()
+            return
+        }
         Log.d(TAG, "Stryd connected: $deviceName")
         hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), true, false)
         bluetoothSensorDialogManager.updateStatus()
@@ -3884,6 +4019,7 @@ class HUDService : Service(),
     }
 
     override fun onStrydData(power: Double, cadence: Int) {
+        if (!shouldAcceptLiveData()) return
         // State is already updated by StrydManager - update display immediately
         hudDisplayManager.updateFootPod(strydManager.getSelectedMetric(), true, false)
         // Feed power to workout engine for power-based auto-adjustments
@@ -3893,6 +4029,10 @@ class HUDService : Service(),
     // ==================== TymewearManager.Listener ====================
 
     override fun onTymewearConnected(deviceName: String) {
+        if (!shouldAcceptLiveData()) {
+            tymewearManager.disconnect()
+            return
+        }
         Log.d(TAG, "Tymewear connected: $deviceName")
         hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), true, false)
         bluetoothSensorDialogManager.updateStatus()
@@ -3905,6 +4045,7 @@ class HUDService : Service(),
     }
 
     override fun onTymewearBreath(sample: io.github.avikulin.thud.util.TymewearProtocol.BreathSample) {
+        if (!shouldAcceptLiveData()) return
         hudDisplayManager.updateBreathing(tymewearManager.getSelectedMetric(), true, false)
         bluetoothSensorDialogManager.updateStatus()
     }
@@ -3912,6 +4053,10 @@ class HUDService : Service(),
     // ==================== HrSensorManager.Listener ====================
 
     override fun onHrSensorConnected(mac: String, deviceName: String) {
+        if (!shouldAcceptLiveData()) {
+            hrSensorManager.disconnect(mac)
+            return
+        }
         Log.d(TAG, "HR sensor connected: $deviceName ($mac)")
         state.connectedHrSensors[mac] = Pair(deviceName, 0)
         state.hrSensorConnected = true
@@ -3975,6 +4120,7 @@ class HUDService : Service(),
     }
 
     override fun onHeartRateUpdate(mac: String, deviceName: String, bpm: Int) {
+        if (!shouldAcceptLiveData()) return
         val name = state.connectedHrSensors[mac]?.first ?: deviceName
         state.connectedHrSensors[mac] = Pair(name, bpm)
 
@@ -3995,6 +4141,7 @@ class HUDService : Service(),
     }
 
     override fun onRrIntervalsReceived(mac: String, deviceName: String, rrIntervalsMs: List<Double>) {
+        if (!shouldAcceptLiveData()) return
         // 1. Buffer RR intervals for FIT HRV export
         workoutRecorder.recordRrIntervals(mac, rrIntervalsMs)
 
@@ -4581,6 +4728,9 @@ class HUDService : Service(),
         chartManager.cleanup()
         popupManager.cleanup()
         settingsManager.removeDialog()
+        if (::sensorIdleController.isInitialized) {
+            sensorIdleController.onScreenOff()
+        }
         hrSensorManager.cleanup()
         strydManager.cleanup()
         tymewearManager.cleanup()

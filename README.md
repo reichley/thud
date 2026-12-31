@@ -235,7 +235,7 @@ Verify that auto-adjustment parameters are sensible
 ![ss-4.jpg](screenshots/ss-4.jpg)
 1. Tap the Bluetooth icon in the HUD
 2. Scan and select your device
-3. Device will auto-connect on future sessions
+3. Saved devices connect when you start the belt, start a run, or tap a sensor tile / Bluetooth button. They disconnect after the idle timeout (default 5 minutes) once the treadmill is unused.
 4. Multiple HR sensors can be connected simultaneously — tap the HR box to switch between sensors or use the average of all
 
 ### Creating Workouts
