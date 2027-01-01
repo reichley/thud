@@ -43,6 +43,7 @@ object ProfileManager {
     private const val KEY_PROFILES_JSON = "profiles_json"
     private const val KEY_ACTIVE_ID = "active_profile_id"
     private const val KEY_AUTHENTICATED_SWITCH = "authenticated_switch"
+    private const val KEY_PROFILE_SWITCH_RESTART = "profile_switch_restart"
 
     const val GUEST_PROFILE_ID = "guest"
     const val GUEST_PROFILE_NAME = "Guest"
@@ -203,6 +204,37 @@ object ProfileManager {
         val registry = context.getSharedPreferences(REGISTRY_PREFS, Context.MODE_PRIVATE)
         registry.edit().putString(KEY_ACTIVE_ID, profileId).apply()
         Log.d(TAG, "Active profile set to: $profileId")
+    }
+
+    /**
+     * Mark the next [HUDService] start as an intentional profile switch.
+     * Without this flag, service start always returns to Guest.
+     */
+    fun markProfileSwitchRestart(context: Context) {
+        val registry = context.getSharedPreferences(REGISTRY_PREFS, Context.MODE_PRIVATE)
+        registry.edit().putBoolean(KEY_PROFILE_SWITCH_RESTART, true).apply()
+    }
+
+    fun consumeProfileSwitchRestart(context: Context): Boolean {
+        val registry = context.getSharedPreferences(REGISTRY_PREFS, Context.MODE_PRIVATE)
+        val was = registry.getBoolean(KEY_PROFILE_SWITCH_RESTART, false)
+        if (was) registry.edit().remove(KEY_PROFILE_SWITCH_RESTART).apply()
+        return was
+    }
+
+    /**
+     * Choose the profile for this service start and persist that choice.
+     * Saved profile data is left untouched; only the active selection changes.
+     */
+    fun activateProfileForServiceStart(context: Context): UserProfile {
+        val switching = consumeProfileSwitchRestart(context)
+        val storedId = getActiveProfileId(context)
+        val startId = StartupProfilePolicy.profileIdOnServiceStart(storedId, switching)
+        if (startId != storedId) {
+            setActiveProfile(context, startId)
+        }
+        Log.i(TAG, "Service start profile: $startId (switchRestart=$switching, stored=$storedId)")
+        return getActiveProfile(context)
     }
 
     /**
