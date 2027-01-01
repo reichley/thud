@@ -36,10 +36,18 @@ class HudOptionalButtonsTest {
 
         assertTrue(camera.contains("""android:visibility="gone""""))
         assertTrue(remote.contains("""android:visibility="gone""""))
-        assertTrue(camera.contains("""android:layout_marginStart="@dimen/hud_tile_gap""""))
-        assertTrue(remote.contains("""android:layout_marginStart="@dimen/hud_tile_gap""""))
+        assertTrue(layout.contains("""android:id="@+id/optionalHudButtons""""))
+        val group = groupBlock(layout, "optionalHudButtons")
+        assertTrue(group.contains("""android:layout_marginStart="@dimen/hud_tile_gap""""))
+        assertTrue(group.contains("""android:id="@+id/btnCamera""""))
+        assertTrue(group.contains("""android:id="@+id/btnRemote""""))
         assertTrue(camera.contains("""android:background="@drawable/service_button_border""""))
         assertTrue(remote.contains("""android:background="@drawable/service_button_border""""))
+        val cameraAt = layout.indexOf("""android:id="@+id/btnCamera"""")
+        val remoteAt = layout.indexOf("""android:id="@+id/btnRemote"""")
+        val bluetoothAt = layout.indexOf("""android:id="@+id/btnBluetooth"""")
+        assertTrue("Camera and Controller share one optional slot before Bluetooth", cameraAt < remoteAt)
+        assertTrue(remoteAt < bluetoothAt)
     }
 
     @Test
@@ -57,11 +65,22 @@ class HudOptionalButtonsTest {
         assertTrue(settings.contains("onHudOptionalButtonsPreview"))
 
         assertTrue(hud.contains("fun applyOptionalHudButtonVisibility"))
-        assertTrue(hud.contains("HudOptionalButtons.visibility"))
+        assertTrue(hud.contains("HudOptionalButtons.apply"))
         assertTrue(hud.contains("applyOptionalHudButtonVisibilityNow"))
+        val optional = readRepoFile("src/main/java/io/github/avikulin/thud/service/HudOptionalButtons.kt")
+        assertTrue(optional.contains("HudBarLayout.compactOptionalButtons"))
 
         assertTrue(service.contains("hudDisplayManager.applyOptionalHudButtonVisibility()"))
         assertTrue(service.contains("onHudOptionalButtonsPreview"))
+    }
+
+    private fun groupBlock(layout: String, id: String): String {
+        val start = layout.indexOf("""android:id="@+id/$id"""")
+        assertTrue("Missing $id in hud_top.xml", start >= 0)
+        val tagStart = layout.lastIndexOf('<', start)
+        val end = layout.indexOf("</LinearLayout>", start)
+        assertTrue("Unclosed $id group in hud_top.xml", end > start)
+        return layout.substring(tagStart, end)
     }
 
     private fun buttonBlock(layout: String, id: String): String {
