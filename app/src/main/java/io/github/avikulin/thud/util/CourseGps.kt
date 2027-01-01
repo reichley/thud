@@ -59,4 +59,27 @@ object CourseGps {
         val track = CourseGeometry.buildTrack(raw, name)
         return track.takeUnless { it.isEmpty }
     }
+
+    /**
+     * Drop course GPS stamps so FIT export writes a normal treadmill file.
+     * Distance, pace, HR, power, incline, and climb stay on the original samples.
+     */
+    fun stripFixes(points: List<WorkoutDataPoint>): List<WorkoutDataPoint> {
+        return points.map { point ->
+            if (point.courseLatitude == null &&
+                point.courseLongitude == null &&
+                point.courseElevationM == null &&
+                point.courseDistanceM == null
+            ) {
+                point
+            } else {
+                point.copy(
+                    courseLatitude = null,
+                    courseLongitude = null,
+                    courseElevationM = null,
+                    courseDistanceM = null
+                )
+            }
+        }
+    }
 }

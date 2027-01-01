@@ -57,6 +57,9 @@
     <!-- FIT Export Tab -->
     <string name="fit_export_description">Configure device identity. IMPORTANT: Serial must differ from your Garmin watch for Training Load sync. Manufacturer 1=Garmin (Strava), 89=Tacx (Stryd).</string>
     <string name="fit_use_stryd_speed">Use Stryd speed when available</string>
+    <string name="fit_include_course_gps">GPS and course map after course runs</string>
+    <string name="fit_include_course_gps_yes">Include GPS and course map</string>
+    <string name="fit_include_course_gps_no">Omit GPS and course map</string>
     <string name="fit_manufacturer">Manufacturer ID</string>
     <string name="fit_product_id">Product ID</string>
     <string name="fit_device_serial">Unit ID (Serial)</string>
@@ -652,6 +655,10 @@
     <string name="course_summary_title">Course map</string>
     <string name="course_summary_stats_line">%1$s  ·  %2$s  ·  %3$s  ·  ↑ %4$s  ·  %5$s  ·  %6$s / %7$s</string>
     <string name="course_summary_saved">Saved course map %1$s</string>
+    <string name="course_gps_export_title">Include GPS and course map?</string>
+    <string name="course_gps_export_message">This run used a course. Choose whether the FIT file and Garmin upload include GPS coordinates and the course map photo. Distance, pace, heart rate, power, incline, and laps are always saved. If nobody answers, tHUD uses %1$s after %2$d s.</string>
+    <string name="course_gps_export_yes">Yes</string>
+    <string name="course_gps_export_no">No</string>
 
     <!-- Typed entry validation. Previous stored value is kept. -->
     <string name="typed_entry_blank">Enter a value</string>

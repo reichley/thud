@@ -51,6 +51,20 @@ class PendingFitExportStoreTest {
         assertEquals(snapshot.courseTopoEnabled, loaded.courseTopoEnabled)
         assertEquals(snapshot.courseTrack?.points?.size, loaded.courseTrack?.points?.size)
         assertEquals(snapshot.courseTrack?.totalDistanceM, loaded.courseTrack?.totalDistanceM)
+        assertEquals(snapshot.includeCourseGps, loaded.includeCourseGps)
+    }
+
+    @Test
+    fun pendingSnapshotKeepsTheCourseGpsChoiceAcrossReload() {
+        val store = PendingFitExportStore(tempFolder.newFolder("profile"))
+        val undecided = sampleSnapshot(startTimeMs = 55L)
+        assertTrue(store.save(undecided))
+        assertEquals(null, store.load(55L)!!.includeCourseGps)
+
+        val decided = undecided.copy(includeCourseGps = false)
+        assertTrue(store.save(decided))
+        assertEquals(false, store.load(55L)!!.includeCourseGps)
+        assertTrue(store.hasPending())
     }
 
     @Test
