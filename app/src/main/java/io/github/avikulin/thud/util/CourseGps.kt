@@ -182,4 +182,27 @@ object CourseGps {
         val wrappedAdvanceM = (courseTotalM - prevCourse) + currCourse
         return abs(wrappedAdvanceM - runDeltaM) <= TRACK_BREAK_SLACK_M
     }
+
+    /**
+     * Drop course GPS stamps so FIT export writes a normal treadmill file.
+     * Distance, pace, HR, power, incline, and climb stay on the original samples.
+     */
+    fun stripFixes(points: List<WorkoutDataPoint>): List<WorkoutDataPoint> {
+        return points.map { point ->
+            if (point.courseLatitude == null &&
+                point.courseLongitude == null &&
+                point.courseElevationM == null &&
+                point.courseDistanceM == null
+            ) {
+                point
+            } else {
+                point.copy(
+                    courseLatitude = null,
+                    courseLongitude = null,
+                    courseElevationM = null,
+                    courseDistanceM = null
+                )
+            }
+        }
+    }
 }

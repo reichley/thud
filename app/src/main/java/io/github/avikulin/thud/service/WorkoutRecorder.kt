@@ -3,6 +3,7 @@ package io.github.avikulin.thud.service
 import android.util.Log
 import io.github.avikulin.thud.data.model.WorkoutDataPoint
 import io.github.avikulin.thud.util.CourseGps
+import io.github.avikulin.thud.util.ElevationChange
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
@@ -78,6 +79,9 @@ class WorkoutRecorder {
 
     private var _calculatedElevationGainM = 0.0
     val calculatedElevationGainM: Double get() = _calculatedElevationGainM
+
+    private var _calculatedElevationLossM = 0.0
+    val calculatedElevationLossM: Double get() = _calculatedElevationLossM
 
     private var _calculatedCaloriesKcal = 0.0
     val calculatedCaloriesKcal: Double get() = _calculatedCaloriesKcal
@@ -175,11 +179,13 @@ class WorkoutRecorder {
             _calculatedDistanceKm += distanceIncrementKm
 
             // elevation = distance_in_meters * (incline_percent / 100)
-            // Only add positive incline (climbing), ignore negative (descending)
-            if (inclinePercent > 0) {
-                val distanceIncrementM = distanceIncrementKm * 1000.0
-                _calculatedElevationGainM += distanceIncrementM * (inclinePercent / 100.0)
-            }
+            // Positive incline is climb; negative incline is descent.
+            val elevation = ElevationChange.fromDistanceAndIncline(
+                distanceM = distanceIncrementKm * 1000.0,
+                inclinePercent = inclinePercent
+            )
+            _calculatedElevationGainM += elevation.gainM
+            _calculatedElevationLossM += elevation.lossM
 
             // Calculate calories using best available method
             val caloriesIncrement = calculateCaloriesIncrement(
@@ -224,6 +230,7 @@ class WorkoutRecorder {
             heartRateBpm = heartRateBpm,
             distanceKm = _calculatedDistanceKm,
             elevationGainM = _calculatedElevationGainM,
+            elevationLossM = _calculatedElevationLossM,
             caloriesKcal = _calculatedCaloriesKcal,
             powerWatts = powerWatts,
             rawPowerWatts = rawPowerWatts,
@@ -372,6 +379,7 @@ class WorkoutRecorder {
         rrIntervalsBySensor.clear()
         _calculatedDistanceKm = 0.0
         _calculatedElevationGainM = 0.0
+        _calculatedElevationLossM = 0.0
         _calculatedCaloriesKcal = 0.0
         workoutStartTimeMs = System.currentTimeMillis()
         lastRecordTimeMs = 0L  // Allow first data point to be recorded immediately
@@ -629,6 +637,7 @@ class WorkoutRecorder {
         rrIntervalsBySensor.clear()
         _calculatedDistanceKm = 0.0
         _calculatedElevationGainM = 0.0
+        _calculatedElevationLossM = 0.0
         _calculatedCaloriesKcal = 0.0
         workoutStartTimeMs = System.currentTimeMillis()
         lastRecordTimeMs = 0L
@@ -648,6 +657,7 @@ class WorkoutRecorder {
         rrIntervalsBySensor.clear()
         _calculatedDistanceKm = 0.0
         _calculatedElevationGainM = 0.0
+        _calculatedElevationLossM = 0.0
         _calculatedCaloriesKcal = 0.0
         workoutStartTimeMs = System.currentTimeMillis()
         lastRecordTimeMs = 0L
@@ -673,6 +683,7 @@ class WorkoutRecorder {
                         isRecording = _isRecording,
                         calculatedDistanceKm = _calculatedDistanceKm,
                         calculatedElevationGainM = _calculatedElevationGainM,
+                        calculatedElevationLossM = _calculatedElevationLossM,
                         calculatedCaloriesKcal = _calculatedCaloriesKcal,
                         dataPoints = workoutData.toList(),
                         pauseEvents = pauseEvents.toList(),
@@ -702,6 +713,7 @@ class WorkoutRecorder {
                     _isRecording = state.isRecording
                     _calculatedDistanceKm = state.calculatedDistanceKm
                     _calculatedElevationGainM = state.calculatedElevationGainM
+                    _calculatedElevationLossM = state.calculatedElevationLossM
                     _calculatedCaloriesKcal = state.calculatedCaloriesKcal
                     hrSensors.clear()
                     hrSensorMacToIndex.clear()

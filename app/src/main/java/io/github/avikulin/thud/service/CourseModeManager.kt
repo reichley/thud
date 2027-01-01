@@ -154,6 +154,14 @@ class CourseModeManager internal constructor(
         applyCourse(course)
     }
 
+    /**
+     * New app/service session: no course is loaded. Saved courses stay in the
+     * profile database; only the previous selection is cleared.
+     */
+    fun startSessionWithNoCourse() {
+        unloadCourse()
+    }
+
     suspend fun selectCourse(id: Long) {
         val course = repository.getCourse(id) ?: return
         repository.markUsed(id)
@@ -207,6 +215,14 @@ class CourseModeManager internal constructor(
             setTreadmillIncline(0.0)
         }
         onStateChanged?.invoke()
+    }
+
+    /**
+     * A finished run drops the loaded course so the next run starts with none.
+     * Does not delete the saved course and does not command the belt.
+     */
+    fun unloadCourseAfterFinishedRun() {
+        unloadCourse()
     }
 
     /**

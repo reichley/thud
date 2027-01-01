@@ -1,6 +1,8 @@
 package io.github.avikulin.thud.util
 
 import com.garmin.fit.Decode
+import com.garmin.fit.LapMesg
+import com.garmin.fit.LapMesgListener
 import com.garmin.fit.MesgBroadcaster
 import com.garmin.fit.RecordMesg
 import com.garmin.fit.RecordMesgListener
@@ -56,9 +58,65 @@ class CourseGpsFitExportTest {
             assertEquals(40.015027, CourseGps.semicirclesToDegrees(session.endPositionLat), 1e-5)
             assertEquals(-105.2705, CourseGps.semicirclesToDegrees(session.endPositionLong), 1e-5)
             assertEquals(3.0f, decoded.records[1].distance, 0.05f)
+            assertEquals(40.0150, CourseGps.semicirclesToDegrees(decoded.laps.single().startPositionLat), 1e-5)
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun omittingCourseGpsKeepsWorkoutMetricsAndDropsPositions() {
+        val start = 1_700_000_050_000L
+        val points = listOf(
+            coursePoint(start, 0L, 0.0, 40.0150, -105.2705, 1655.0, 0.0)
+                .copy(heartRateBpm = 142.0, inclinePercent = 2.5, powerWatts = 240.0, elevationGainM = 0.0),
+            coursePoint(start + 1000L, 1000L, 0.003, 40.0154, -105.2701, 1658.0, 50.0)
+                .copy(heartRateBpm = 144.0, inclinePercent = 2.5, powerWatts = 245.0, elevationGainM = 1.2)
+        )
+        val file = File.createTempFile("course-gps-omitted", ".fit")
+        try {
+            FitFileExporter(null).writeFitFile(
+                file = file,
+                workoutData = points,
+                workoutName = "CourseGpsOmitted",
+                startTimeMs = start,
+                includeCourseGps = false
+            )
+            val decoded = decode(file)
+            assertEquals(2, decoded.records.size)
+            assertNull(decoded.records[0].positionLat)
+            assertNull(decoded.records[0].positionLong)
+            assertNull(decoded.records[1].positionLat)
+            assertNull(decoded.records[1].positionLong)
+            assertEquals(142, decoded.records[0].heartRate.toInt())
+            assertEquals(144, decoded.records[1].heartRate.toInt())
+            assertEquals(2.5f, decoded.records[1].grade, 0.05f)
+            assertEquals(240, decoded.records[0].power.toInt())
+            assertEquals(3.0f, decoded.records[1].distance, 0.05f)
+            assertEquals(1.2f, decoded.records[1].enhancedAltitude, 0.05f)
+            assertEquals(SubSport.TREADMILL, decoded.sessions.single().subSport)
+            assertNull(decoded.sessions.single().startPositionLat)
+            assertNull(decoded.sessions.single().endPositionLong)
+            assertNull(decoded.laps.single().startPositionLat)
+            assertNull(decoded.laps.single().endPositionLat)
+            assertEquals(3.0f, decoded.sessions.single().totalDistance, 0.05f)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun stripFixesRemovesCoordinatesWithoutChangingPaceOrHeartRate() {
+        val start = 1_700_000_060_000L
+        val points = listOf(
+            coursePoint(start, 0L, 0.0, 40.0150, -105.2705, 1655.0, 0.0)
+        )
+        val stripped = CourseGps.stripFixes(points)
+        assertNull(stripped.single().courseLatitude)
+        assertNull(stripped.single().courseLongitude)
+        assertEquals(10.0, stripped.single().speedKph, 0.0)
+        assertEquals(140.0, stripped.single().heartRateBpm, 0.0)
+        assertEquals(1.0, stripped.single().inclinePercent, 0.0)
     }
 
     @Test
@@ -208,6 +266,7 @@ class CourseGpsFitExportTest {
         val decoded = DecodedFit()
         broadcaster.addListener(RecordMesgListener { decoded.records.add(it) })
         broadcaster.addListener(SessionMesgListener { decoded.sessions.add(it) })
+        broadcaster.addListener(LapMesgListener { decoded.laps.add(it) })
         FileInputStream(file).use { input ->
             assertTrue(decode.read(input, broadcaster, broadcaster))
         }
@@ -217,5 +276,6 @@ class CourseGpsFitExportTest {
     private class DecodedFit {
         val records = mutableListOf<RecordMesg>()
         val sessions = mutableListOf<SessionMesg>()
+        val laps = mutableListOf<LapMesg>()
     }
 }
