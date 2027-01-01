@@ -9,8 +9,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.github.avikulin.thud.R
+import io.github.avikulin.thud.data.model.WorkoutDataPoint
 import io.github.avikulin.thud.service.CourseModeManager
 import io.github.avikulin.thud.service.OverlayHelper
+import io.github.avikulin.thud.util.CourseGps
 import io.github.avikulin.thud.util.Units
 
 /**
@@ -100,11 +102,21 @@ class CoursePanelView @JvmOverloads constructor(
         addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
-    fun bind(snapshot: CourseModeManager.Snapshot) {
+    fun bind(
+        snapshot: CourseModeManager.Snapshot,
+        workoutData: List<WorkoutDataPoint> = emptyList()
+    ) {
         titleView.text = snapshot.courseName ?: context.getString(R.string.course_panel_empty_title)
         routeView.setTopoEnabled(snapshot.topoEnabled)
-        routeView.setCourse(snapshot.track, snapshot.distanceM)
-        elevationView.setCourse(snapshot.track, snapshot.distanceM)
+        val ranges = snapshot.track?.let { track ->
+            CourseGps.completedCourseRanges(
+                points = workoutData,
+                currentDistanceM = snapshot.distanceM,
+                courseTotalM = track.totalDistanceM
+            )
+        } ?: emptyList()
+        routeView.setCourse(snapshot.track, snapshot.distanceM, ranges)
+        elevationView.setCourse(snapshot.track, snapshot.distanceM, ranges)
 
         val remaining = Units.formatDistance(snapshot.remainingM.toInt())
         val gain = Units.formatClimb(snapshot.elevationGainM)

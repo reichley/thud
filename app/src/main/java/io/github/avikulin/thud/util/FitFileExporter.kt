@@ -690,6 +690,7 @@ class FitFileExporter(private val context: Context?) {
 
         // Write in order, interleaving HRV messages with records
         var rrCursor = 0
+        var previousRecord: WorkoutDataPoint? = null
         for (item in items) {
             when {
                 item.sensorChangeIndex >= 0 -> {
@@ -705,7 +706,14 @@ class FitFileExporter(private val context: Context?) {
                     if (rrIntervals != null) {
                         rrCursor = writeInterleavedHrv(encoder, rrIntervals, rrCursor, item.timestampMs)
                     }
-                    writeRecordMessage(encoder, item.dataPoint!!, strydDevFields, hrDevFields, treadmillDevFields, tymeDevFields, alphaDevFields, alphaSensorIndex, includeCourseGps)
+                    val dataPoint = item.dataPoint!!
+                    val omitGps = previousRecord?.let { CourseGps.isTrackBreak(it, dataPoint) } == true
+                    writeRecordMessage(
+                        encoder, dataPoint, strydDevFields, hrDevFields, treadmillDevFields,
+                        tymeDevFields, alphaDevFields, alphaSensorIndex,
+                        includeCourseGps = includeCourseGps, omitGps = omitGps
+                    )
+                    previousRecord = dataPoint
                 }
                 else -> {
                     val pe = item.pauseEvent!!
@@ -1550,7 +1558,8 @@ class FitFileExporter(private val context: Context?) {
         tymeDevFields: TymewearDevFields? = null,
         alphaDevFields: AlphaHrvDevFields? = null,
         alphaSensorIndex: Int = -1,
-        includeCourseGps: Boolean = true
+        includeCourseGps: Boolean = true,
+        omitGps: Boolean = false
     ) {
         val record = RecordMesg()
         record.setTimestamp(DateTime(toFitTimestamp(dataPoint.timestampMs)))
@@ -1575,7 +1584,7 @@ class FitFileExporter(private val context: Context?) {
 
         // Course Mode stamps real GPX coordinates and elevation on each sample.
         // Non-course runs keep net treadmill elevation (climb minus descent) as altitude.
-        if (includeCourseGps && CourseGps.hasFix(dataPoint)) {
+        if (includeCourseGps && !omitGps && CourseGps.hasFix(dataPoint)) {
             record.setPositionLat(CourseGps.degreesToSemicircles(dataPoint.courseLatitude!!))
             record.setPositionLong(CourseGps.degreesToSemicircles(dataPoint.courseLongitude!!))
             val courseEle = dataPoint.courseElevationM
@@ -1585,7 +1594,12 @@ class FitFileExporter(private val context: Context?) {
                 setRecordAltitude(record, treadmillAltitudeM(dataPoint))
             }
         } else {
-            setRecordAltitude(record, treadmillAltitudeM(dataPoint))
+            val courseEle = dataPoint.courseElevationM
+            if (includeCourseGps && !omitGps && courseEle != null && courseEle.isFinite()) {
+                setRecordAltitude(record, courseEle)
+            } else {
+                setRecordAltitude(record, treadmillAltitudeM(dataPoint))
+            }
         }
 
         // Running power from foot pod (watts)

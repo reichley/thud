@@ -20,6 +20,7 @@ class CourseModeManagerUnloadTest {
     private lateinit var prefs: UnloadFakeSharedPreferences
     private lateinit var state: ServiceStateHolder
     private var runDistanceM = 0.0
+    private var runInProgress = false
     private val inclineCommands = mutableListOf<Double>()
     private lateinit var manager: CourseModeManager
 
@@ -29,6 +30,7 @@ class CourseModeManagerUnloadTest {
         prefs = UnloadFakeSharedPreferences()
         state = ServiceStateHolder().apply { currentSpeedKph = 10.0 }
         runDistanceM = 0.0
+        runInProgress = false
         inclineCommands.clear()
         manager = newManager()
     }
@@ -84,10 +86,11 @@ class CourseModeManagerUnloadTest {
     }
 
     @Test
-    fun unloadDoesNotCommandInclineEvenWithAutoInclineOnMidRun() = runBlocking {
+    fun unloadMidRunResetsInclineToZeroWhenCourseOwnedIncline() = runBlocking {
         val course = insertClimbCourse(id = 1L)
         manager.selectCourse(course.id)
         manager.setAutoIncline(true)
+        runInProgress = true
         runDistanceM = 2_000.0
         manager.tick(nowMs = 1_000L)
         assertTrue("setup should have commanded Auto-Incline", inclineCommands.isNotEmpty())
@@ -97,12 +100,50 @@ class CourseModeManagerUnloadTest {
         manager.tick(nowMs = 2_000L)
         manager.tick(forceIncline = true, nowMs = 3_000L)
 
-        assertTrue(
-            "unload must not send an incline command, got $inclineCommands",
-            inclineCommands.isEmpty()
+        assertEquals(
+            "course-owned mid-run unload must command 0% once, got $inclineCommands",
+            listOf(0.0),
+            inclineCommands
         )
         assertFalse(manager.ownsIncline())
         assertTrue(manager.autoIncline)
+        assertEquals(2_000.0, runDistanceM, 0.0)
+    }
+
+    @Test
+    fun unloadMidRunDoesNotCommandInclineWhenAutoInclineWasOff() = runBlocking {
+        val course = insertClimbCourse(id = 1L)
+        manager.selectCourse(course.id)
+        manager.setAutoIncline(false)
+        runInProgress = true
+        runDistanceM = 2_000.0
+        inclineCommands.clear()
+
+        manager.unloadCourse()
+        manager.tick(nowMs = 2_000L)
+
+        assertTrue(
+            "manual or workout incline must stay put when the course was not controlling it, got $inclineCommands",
+            inclineCommands.isEmpty()
+        )
+        assertFalse(manager.ownsIncline())
+    }
+
+    @Test
+    fun unloadWhileIdleDoesNotCommandInclineEvenWithAutoInclineOn() = runBlocking {
+        val course = insertClimbCourse(id = 1L)
+        manager.selectCourse(course.id)
+        manager.setAutoIncline(true)
+        runInProgress = false
+        inclineCommands.clear()
+
+        manager.unloadCourse()
+
+        assertTrue(
+            "idle unload must not send an incline command, got $inclineCommands",
+            inclineCommands.isEmpty()
+        )
+        assertFalse(manager.ownsIncline())
     }
 
     @Test
@@ -131,10 +172,11 @@ class CourseModeManagerUnloadTest {
     }
 
     @Test
-    fun deletingTheLoadedCourseUnloadsItWithoutCommandingIncline() = runBlocking {
+    fun deletingTheLoadedCourseMidRunResetsInclineWhenCourseOwnedIt() = runBlocking {
         val course = insertClimbCourse(id = 1L)
         manager.selectCourse(course.id)
         manager.setAutoIncline(true)
+        runInProgress = true
         runDistanceM = 1_000.0
         manager.tick(nowMs = 1_000L)
         inclineCommands.clear()
@@ -147,9 +189,10 @@ class CourseModeManagerUnloadTest {
         assertNull(manager.loadedCourse)
         assertNull(manager.track)
         assertFalse(manager.ownsIncline())
-        assertTrue(
-            "deleting the loaded course must not send an incline command, got $inclineCommands",
-            inclineCommands.isEmpty()
+        assertEquals(
+            "deleting the loaded course mid-run must command 0% once, got $inclineCommands",
+            listOf(0.0),
+            inclineCommands
         )
         assertEquals(1_000.0, runDistanceM, 0.0)
     }
@@ -177,7 +220,8 @@ class CourseModeManagerUnloadTest {
                 inclineCommands.add(percent)
                 true
             },
-            getDistanceMeters = { runDistanceM }
+            getDistanceMeters = { runDistanceM },
+            isRunInProgress = { runInProgress }
         )
     }
 

@@ -66,7 +66,9 @@ class CourseMapCanvas(context: Context) {
         track: CourseGeometry.CourseTrack,
         distanceM: Double,
         coverage: WebMercatorTiles.TileCoverage?,
-        tileBitmaps: Map<WebMercatorTiles.TileId, Bitmap>
+        tileBitmaps: Map<WebMercatorTiles.TileId, Bitmap>,
+        completedRanges: List<ClosedFloatingPointRange<Double>> = emptyList(),
+        recordedSegments: List<CourseGeometry.CourseTrack> = emptyList()
     ) {
         val transform = CourseMapProjection.transform(
             track = track,
@@ -87,14 +89,26 @@ class CourseMapCanvas(context: Context) {
             Triple(xy.first, xy.second, point.distanceM)
         }
         val remaining = if (showTiles) remainingTopoPaint else remainingPaint
-        drawPolyline(canvas, projected, 0.0, track.totalDistanceM, remaining)
-        drawPolyline(
-            canvas,
-            projected,
-            0.0,
-            distanceM.coerceIn(0.0, track.totalDistanceM),
-            completedPaint
-        )
+        if (recordedSegments.isEmpty()) {
+            drawPolyline(canvas, projected, 0.0, track.totalDistanceM, remaining)
+            for (range in completedRanges) {
+                drawPolyline(
+                    canvas,
+                    projected,
+                    range.start,
+                    range.endInclusive,
+                    completedPaint
+                )
+            }
+        } else {
+            for (segment in recordedSegments) {
+                val segmentProjected = segment.points.map { point ->
+                    val xy = transform.toView(point.latitude, point.longitude)
+                    Triple(xy.first, xy.second, point.distanceM)
+                }
+                drawPolyline(canvas, segmentProjected, 0.0, segment.totalDistanceM, completedPaint)
+            }
+        }
 
         val sample = CourseGeometry.interpolate(track, distanceM)
         val pos = transform.toView(sample.latitude, sample.longitude)

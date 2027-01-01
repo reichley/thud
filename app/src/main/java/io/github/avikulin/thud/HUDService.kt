@@ -462,7 +462,8 @@ class HUDService : Service(),
                 }
                 true
             },
-            getDistanceMeters = { workoutRecorder.calculatedDistanceKm * 1000.0 }
+            getDistanceMeters = { workoutRecorder.calculatedDistanceKm * 1000.0 },
+            isRunInProgress = { courseRunInProgress() }
         )
         chartManager.attachCourseMode(courseModeManager)
         workoutRecorder.courseFixProvider = {
@@ -1637,8 +1638,10 @@ class HUDService : Service(),
      * Returns the saved PNG, or null when the run has no course track.
      */
     private suspend fun publishCourseMapSummary(snapshot: RunSnapshot): File? {
-        val track = snapshot.courseTrack?.takeUnless { it.isEmpty }
-            ?: CourseGps.trackFromFixes(snapshot.workoutData, snapshot.courseName)
+        val recordedSegments = CourseGps.tracksFromFixes(snapshot.workoutData, snapshot.courseName)
+        val courseTrack = snapshot.courseTrack?.takeUnless { it.isEmpty }
+        val track = courseTrack
+            ?: recordedSegments.maxByOrNull { it.totalDistanceM }
             ?: return null
         return try {
             val stats = CourseMapPhoto.stats(
@@ -1647,8 +1650,19 @@ class HUDService : Service(),
                 workoutData = snapshot.workoutData,
                 track = track
             )
+            val completedRanges = CourseGps.completedCourseRanges(
+                points = snapshot.workoutData,
+                currentDistanceM = stats.progressM,
+                courseTotalM = track.totalDistanceM
+            )
             val renderer = CourseMapSummaryRenderer(this)
-            val bitmap = renderer.render(track, stats, snapshot.courseTopoEnabled)
+            val bitmap = renderer.render(
+                track = track,
+                stats = stats,
+                topoEnabled = snapshot.courseTopoEnabled,
+                completedRanges = if (courseTrack != null) completedRanges else emptyList(),
+                recordedSegments = if (courseTrack != null) emptyList() else recordedSegments
+            )
             val dir = FileExportHelper.getAbsoluteDir(FileExportHelper.Subfolder.SCREENSHOTS)
             val file = File(dir, CourseMapPhoto.filename(snapshot.workoutName, snapshot.startTimeMs))
             val saved = renderer.savePng(bitmap, file)
@@ -2139,6 +2153,15 @@ class HUDService : Service(),
             WorkoutState.WORKOUT_STATE_RUNNING -> BeltPhase.RUNNING
             else -> BeltPhase.IDLE
         }
+    }
+
+    /** True while a free run or workout is underway, including pause. */
+    private fun courseRunInProgress(): Boolean {
+        val engine = workoutEngineManager.getState()
+        val engineActive = engine is WorkoutExecutionState.Running || engine is WorkoutExecutionState.Paused
+        return engineActive ||
+            workoutRecorder.isRecording ||
+            (workoutRecorder.getDataPointCount() > 0 && !workoutDataExported)
     }
 
     /** A run already underway keeps the profile that started it. */
