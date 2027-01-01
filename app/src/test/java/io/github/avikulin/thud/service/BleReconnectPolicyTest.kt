@@ -44,6 +44,18 @@ class BleReconnectPolicyTest {
     }
 
     @Test
+    fun retryStopsWhenTheIdleSensorSessionIsInactive() {
+        assertFalse(
+            BleReconnectPolicy.shouldRetry(
+                serviceRunning = true,
+                deviceStillSelected = true,
+                userStopped = false,
+                sessionActive = false
+            )
+        )
+    }
+
+    @Test
     fun retryStopsWhenTheUserDisconnectsOrTheDeviceIsForgotten() {
         assertFalse(
             BleReconnectPolicy.shouldRetry(

@@ -34,6 +34,9 @@
     <string name="settings_tab_chart">Chart</string>
     <!-- HR / DFA Alpha1 Tab -->
     <string name="settings_hr_sensors_subtitle">HR-sensors</string>
+    <string name="settings_sensor_idle_timeout">Disconnect idle sensors after</string>
+    <string name="settings_sensor_idle_timeout_minutes">%1$d min</string>
+    <string name="settings_sensor_idle_timeout_hint">Default 5 minutes. Sensors stay connected during a run or pause, and connect when you start the belt or tap a sensor tile.</string>
     <string name="settings_calc_hr_enabled">Calculate HR for RR-capable HR sensors</string>
     <string name="settings_calc_hr_ema_alpha">Use EMA for smoothing:</string>
     <string name="settings_calc_hr_artifact_threshold">Artifact filter:</string>

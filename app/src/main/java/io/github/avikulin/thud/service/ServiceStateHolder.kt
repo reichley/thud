@@ -301,6 +301,11 @@ class ServiceStateHolder {
     // Seconds the HUD stays hidden after the minimize button. Per-profile.
     @Volatile var hudMinimizeTimeoutSeconds = HudMinimizeTimeout.DEFAULT_SECONDS
 
+    // ==================== BLE Sensor Session ====================
+    // True while saved sensors may connect / reconnect. Idle treadmill use ends this.
+    @Volatile var bleSensorSessionActive = false
+    @Volatile var sensorIdleTimeoutMinutes = SensorConnectionPolicy.DEFAULT_IDLE_TIMEOUT_MINUTES
+
     // ==================== FTMS Server Settings ====================
     // Control BLE and DirCon (WiFi) FTMS server behavior
     @Volatile var ftmsBleReadEnabled = false           // BLE: broadcast treadmill data

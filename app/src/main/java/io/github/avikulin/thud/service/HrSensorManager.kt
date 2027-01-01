@@ -802,7 +802,8 @@ class HrSensorManager(
         return BleReconnectPolicy.shouldRetry(
             serviceRunning = state.isRunning,
             deviceStillSelected = SavedBluetoothDevices.isSaved(prefs, mac),
-            userStopped = intentionalDisconnects.contains(mac)
+            userStopped = intentionalDisconnects.contains(mac),
+            sessionActive = state.bleSensorSessionActive
         )
     }
 

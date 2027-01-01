@@ -19,6 +19,7 @@ object BleReconnectPolicy {
     fun shouldRetry(
         serviceRunning: Boolean,
         deviceStillSelected: Boolean,
-        userStopped: Boolean
-    ): Boolean = serviceRunning && deviceStillSelected && !userStopped
+        userStopped: Boolean,
+        sessionActive: Boolean = true
+    ): Boolean = serviceRunning && deviceStillSelected && !userStopped && sessionActive
 }
