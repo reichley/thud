@@ -274,6 +274,11 @@
     <dimen name="course_picker_row_min_height">56dp</dimen>
     <dimen name="course_picker_delete_min_width">96dp</dimen>
     <dimen name="course_picker_delete_min_height">48dp</dimen>
+    <item name="course_gps_export_dialog_width_fraction" format="float" type="dimen">0.62</item>
+    <dimen name="course_gps_export_button_height">72dp</dimen>
+    <dimen name="course_gps_export_button_min_width">160dp</dimen>
+    <dimen name="course_gps_export_button_text_size">22sp</dimen>
+    <dimen name="course_gps_export_button_margin">8dp</dimen>
 
     <!-- ==================== Remote Control Config ==================== -->
 

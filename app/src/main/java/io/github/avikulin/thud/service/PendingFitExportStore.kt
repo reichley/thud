@@ -98,6 +98,7 @@ class PendingFitExportStore(
             snapshot.courseName?.let { put("cname", it) }
             put("topo", snapshot.courseTopoEnabled)
             snapshot.courseTrack?.let { put("track", serializeTrack(it)) }
+            snapshot.includeCourseGps?.let { put("igps", it) }
         }
     }
 
@@ -133,7 +134,8 @@ class PendingFitExportStore(
             tymewearId = json.optString("tyme", ""),
             courseTrack = json.optJSONObject("track")?.let { deserializeTrack(it) },
             courseName = if (json.has("cname")) json.getString("cname") else null,
-            courseTopoEnabled = json.optBoolean("topo", true)
+            courseTopoEnabled = json.optBoolean("topo", true),
+            includeCourseGps = if (json.has("igps")) json.getBoolean("igps") else null
         )
     }
 

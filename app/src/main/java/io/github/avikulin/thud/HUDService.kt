@@ -38,6 +38,8 @@ import io.github.avikulin.thud.service.BluetoothPermissions
 import io.github.avikulin.thud.service.BluetoothSensorDialogManager
 import io.github.avikulin.thud.ui.BluetoothPermissionActivity
 import io.github.avikulin.thud.service.ChartManager
+import io.github.avikulin.thud.service.CourseGpsExportDialogManager
+import io.github.avikulin.thud.service.CourseGpsExportPolicy
 import io.github.avikulin.thud.service.CourseMapSummaryDialogManager
 import io.github.avikulin.thud.service.CourseModeManager
 import io.github.avikulin.thud.service.CoursePickerDialogManager
@@ -77,6 +79,7 @@ import io.github.avikulin.thud.service.UserExportSettings
 import io.github.avikulin.thud.service.RemoteControlBridge
 import io.github.avikulin.thud.service.RemoteControlManager
 import io.github.avikulin.thud.service.SavedBluetoothDevices
+import io.github.avikulin.thud.service.StartupProfilePolicy
 import io.github.avikulin.thud.service.ScreenshotManager
 import io.github.avikulin.thud.service.SensorDeviceType
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -225,6 +228,8 @@ class HUDService : Service(),
     private lateinit var courseModeManager: CourseModeManager
     private lateinit var coursePickerDialogManager: CoursePickerDialogManager
     private lateinit var courseMapSummaryDialogManager: CourseMapSummaryDialogManager
+    private lateinit var courseGpsExportDialogManager: CourseGpsExportDialogManager
+    private var courseGpsPromptSnapshot: RunSnapshot? = null
     private lateinit var workoutPanelManager: WorkoutPanelManager
     private val workoutPanelStopTapGate = WorkoutPanelStop.TapGate()
     private lateinit var popupManager: PopupManager
@@ -358,12 +363,15 @@ class HUDService : Service(),
         // CRITICAL: Must happen BEFORE any getSharedPreferences() or Room DB access,
         // because Android caches SharedPreferences on first open.
         ProfileManager.ensureRegistryExists(applicationContext)
-        var activeProfile = ProfileManager.getActiveProfile(applicationContext)
+        // Boot, app update, and any other cold start open Guest. An intentional
+        // profile switch is the only restart that keeps the selected profile.
+        var activeProfile = ProfileManager.activateProfileForServiceStart(applicationContext)
 
-        // PIN challenge on startup: if last user had a PIN and didn't just authenticate
-        // via the user dropdown, defer a PIN prompt until the HUD is visible.
+        // PIN challenge on startup: only when this start kept a PIN-locked profile
+        // and the user did not just authenticate via the user dropdown.
         // Profile data is loaded optimistically; on Cancel we switch to Guest.
-        if (activeProfile.pinHash != null && !ProfileManager.consumeAuthenticatedSwitch(applicationContext)) {
+        val authenticatedSwitch = ProfileManager.consumeAuthenticatedSwitch(applicationContext)
+        if (StartupProfilePolicy.requiresStartupPin(activeProfile.pinHash, authenticatedSwitch)) {
             Log.d(TAG, "Last user (${activeProfile.name}) has PIN — will prompt after HUD shown")
             pendingPinChallenge = true
             startupPinBlocking = true
@@ -473,6 +481,7 @@ class HUDService : Service(),
             }
         }
         courseMapSummaryDialogManager = CourseMapSummaryDialogManager(this, windowManager, state)
+        courseGpsExportDialogManager = CourseGpsExportDialogManager(this, windowManager, state)
         coursePickerDialogManager = CoursePickerDialogManager(
             this, windowManager, state, serviceScope, courseModeManager,
             GarminCourseClient(garminUploader)
@@ -500,9 +509,7 @@ class HUDService : Service(),
                 }
             }
         }
-        serviceScope.launch(Dispatchers.IO) {
-            courseModeManager.restoreSelectedCourse()
-        }
+        courseModeManager.startSessionWithNoCourse()
 
         workoutPanelManager = WorkoutPanelManager(this, windowManager, state)
         workoutPanelManager.listener = this
@@ -797,6 +804,7 @@ class HUDService : Service(),
      * Use this when starting a new free run or a new structured workout.
      */
     private fun startNewRun() {
+        applyCourseGpsPromptDefault()
         val existingDataCount = workoutRecorder.getDataPointCount()
         Log.d(TAG, "startNewRun: existingData=$existingDataCount. Caller: ${Thread.currentThread().stackTrace[3].methodName}")
 
@@ -814,6 +822,12 @@ class HUDService : Service(),
             }
             // Reset AFTER snapshot captures executionSteps
             workoutEngineManager.resetWorkout()
+        }
+
+        // A previous run that is being saved/cleared must not leave its course
+        // loaded for the next run. A course picked before the belt moved stays.
+        if (existingDataCount > 0) {
+            courseModeManager.unloadCourseAfterFinishedRun()
         }
 
         // Clear and start fresh
@@ -873,6 +887,7 @@ class HUDService : Service(),
         chartManager.clearData()
         chartManager.clearPlannedSegments()
         courseModeManager.onRunReset()
+        courseModeManager.unloadCourseAfterFinishedRun()
         hudDisplayManager.updateTrainingMetrics(0.0)  // Reset TSS display
         hudDisplayManager.updateDistance(0.0)  // Reset distance display
         hudDisplayManager.updateClimb(0.0)  // Reset climb display
@@ -1037,8 +1052,64 @@ class HUDService : Service(),
             }
             return false
         }
-        exportWorkoutToFit(snapshot)
+        beginExportOrPrompt(snapshot)
         return true
+    }
+
+    /**
+     * Course runs wait for a Yes/No choice (or timeout) before FIT export.
+     * The pending snapshot is already on disk, so the run cannot be lost.
+     */
+    private fun beginExportOrPrompt(snapshot: RunSnapshot) {
+        if (CourseGpsExportPolicy.needsChoice(snapshot)) {
+            mainHandler.post { showCourseGpsExportPrompt(snapshot) }
+        } else {
+            exportWorkoutToFit(resolveCourseGpsSnapshot(snapshot))
+        }
+    }
+
+    private fun resolveCourseGpsSnapshot(snapshot: RunSnapshot): RunSnapshot {
+        val include = CourseGpsExportPolicy.includeGps(snapshot, state.fitIncludeCourseGpsDefault)
+        val decided = CourseGpsExportPolicy.withChoice(snapshot, include)
+        if (decided.includeCourseGps != snapshot.includeCourseGps) {
+            pendingFitExportStore.save(decided)
+        }
+        return decided
+    }
+
+    private fun showCourseGpsExportPrompt(snapshot: RunSnapshot) {
+        if (courseGpsExportDialogManager.isShowing) {
+            if (courseGpsPromptSnapshot?.startTimeMs == snapshot.startTimeMs) return
+            applyCourseGpsPromptDefault()
+        }
+        courseGpsPromptSnapshot = snapshot
+        courseGpsExportDialogManager.show(
+            defaultInclude = state.fitIncludeCourseGpsDefault
+        ) { include ->
+            courseGpsPromptSnapshot = null
+            settingsManager.saveFitIncludeCourseGpsDefault(include)
+            val decided = CourseGpsExportPolicy.withChoice(snapshot, include)
+            pendingFitExportStore.save(decided)
+            exportWorkoutToFit(decided)
+            processNextPendingCourseGpsPrompt()
+        }
+    }
+
+    private fun applyCourseGpsPromptDefault() {
+        val snapshot = courseGpsPromptSnapshot ?: return
+        if (!courseGpsExportDialogManager.isShowing && snapshot.includeCourseGps != null) return
+        courseGpsExportDialogManager.dismiss(invokeChoice = false)
+        courseGpsPromptSnapshot = null
+        val decided = resolveCourseGpsSnapshot(snapshot)
+        exportWorkoutToFit(decided)
+    }
+
+    private fun processNextPendingCourseGpsPrompt() {
+        if (courseGpsExportDialogManager.isShowing) return
+        val next = pendingFitExportStore.listPending().firstOrNull {
+            CourseGpsExportPolicy.needsChoice(it)
+        } ?: return
+        showCourseGpsExportPrompt(next)
     }
 
     /**
@@ -1140,7 +1211,11 @@ class HUDService : Service(),
             tasks.mapIndexed { i, t -> if (i == 0) t.copy(isGarminPrimary = true) else t }
         else tasks
 
-        val courseMapFile = publishCourseMapSummary(snapshot)
+        val includeCourseGps = CourseGpsExportPolicy.includeGps(
+            snapshot,
+            state.fitIncludeCourseGpsDefault
+        )
+        val courseMapFile = if (includeCourseGps) publishCourseMapSummary(snapshot) else null
 
         var garminResult: FitFileExporter.FitExportResult? = null
         var exportedCount = 0
@@ -1172,7 +1247,8 @@ class HUDService : Service(),
                 calibrationInclineMaxPercent = state.calibrationInclineMaxPercent,
                 tymewearId = snapshot.tymewearId,
                 activeDfaSensorMac = snapshot.activeDfaSensorMac,
-                garminWorkoutId = snapshot.garminWorkoutId
+                garminWorkoutId = snapshot.garminWorkoutId,
+                includeCourseGps = includeCourseGps
             )
             if (fitResult != null) {
                 exportedCount++
@@ -1236,8 +1312,11 @@ class HUDService : Service(),
             Toast.makeText(this, getString(R.string.fit_export_retrying), Toast.LENGTH_SHORT).show()
         }
         pending.forEach { snapshot ->
-            exportWorkoutToFit(snapshot)
+            if (!CourseGpsExportPolicy.needsChoice(snapshot)) {
+                exportWorkoutToFit(resolveCourseGpsSnapshot(snapshot))
+            }
         }
+        mainHandler.post { processNextPendingCourseGpsPrompt() }
     }
 
     private fun showFitExportFailureDialog(snapshot: RunSnapshot) {
@@ -1973,8 +2052,10 @@ class HUDService : Service(),
             return
         }
 
-        // Set the flag only once the switch is actually going to restart.
-        // Setting it earlier would skip the next startup PIN if this switch is blocked.
+        // Set the flags only once the switch is actually going to restart.
+        // Setting them earlier would skip Guest-on-start or the next startup PIN
+        // if this switch is blocked.
+        ProfileManager.markProfileSwitchRestart(applicationContext)
         if (pinJustVerified) {
             ProfileManager.setAuthenticatedSwitch(applicationContext)
         }
@@ -4459,6 +4540,10 @@ class HUDService : Service(),
         dismissFreeRunDialog()
         dismissResumeRunDialog()
         dismissFitExportFailureDialog()
+        if (::courseGpsExportDialogManager.isInitialized) {
+            courseGpsPromptSnapshot = null
+            courseGpsExportDialogManager.dismiss()
+        }
         dismissCertificateErrorDialog()
         dismissGarminLoginOverlay(ticket = null)
         dismissAccessibilityDialog()

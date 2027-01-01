@@ -236,7 +236,8 @@ class FitFileExporter(private val context: Context?) {
         calibrationInclineMaxPercent: Double = 0.0,
         tymewearId: String = "",
         activeDfaSensorMac: String = "",
-        garminWorkoutId: Long? = null
+        garminWorkoutId: Long? = null,
+        includeCourseGps: Boolean = true
     ): FitExportResult? {
         if (workoutData.isEmpty()) {
             Log.w(TAG, "No workout data to export")
@@ -257,7 +258,7 @@ class FitFileExporter(private val context: Context?) {
                 hrSensors, rrIntervals,
                 paceCoefficient, speedCalibrationB, polynomialCoefficients,
                 calibrationInclineMinPercent, calibrationInclineMaxPercent,
-                tymewearId, activeDfaSensorMac, garminWorkoutId
+                tymewearId, activeDfaSensorMac, garminWorkoutId, includeCourseGps
             )
             Log.i(TAG, "FIT file exported: ${result.displayPath} (useStrydSpeed=$useStrydSpeed)")
             result
@@ -338,14 +339,15 @@ class FitFileExporter(private val context: Context?) {
         calibrationInclineMaxPercent: Double = 0.0,
         tymewearId: String = "",
         activeDfaSensorMac: String = "",
-        garminWorkoutId: Long? = null
+        garminWorkoutId: Long? = null,
+        includeCourseGps: Boolean = true
     ): FitExportResult {
         // Create temp file for FIT SDK (it requires a File, not OutputStream)
         val appContext = context ?: throw IllegalStateException("FIT export requires a Context")
         val tempFile = FileExportHelper.getTempFile(appContext, filename)
         try {
             // Write FIT file to temp location
-            writeFitFile(tempFile, workoutData, workoutName, startTimeMs, userHrRest, userLthr, userFtpWatts, thresholdPaceKph, pauseEvents, executionSteps, originalSteps, fitManufacturer, fitProductId, fitDeviceSerial, fitSoftwareVersion, hrSensors, rrIntervals, paceCoefficient, speedCalibrationB, polynomialCoefficients, calibrationInclineMinPercent, calibrationInclineMaxPercent, tymewearId, activeDfaSensorMac, garminWorkoutId)
+            writeFitFile(tempFile, workoutData, workoutName, startTimeMs, userHrRest, userLthr, userFtpWatts, thresholdPaceKph, pauseEvents, executionSteps, originalSteps, fitManufacturer, fitProductId, fitDeviceSerial, fitSoftwareVersion, hrSensors, rrIntervals, paceCoefficient, speedCalibrationB, polynomialCoefficients, calibrationInclineMinPercent, calibrationInclineMaxPercent, tymewearId, activeDfaSensorMac, garminWorkoutId, includeCourseGps)
 
             // Read bytes before saving to MediaStore (for Garmin Connect upload)
             val fitData = tempFile.readBytes()
@@ -397,7 +399,8 @@ class FitFileExporter(private val context: Context?) {
         calibrationInclineMaxPercent: Double = 0.0,
         tymewearId: String = "",
         activeDfaSensorMac: String = "",
-        garminWorkoutId: Long? = null
+        garminWorkoutId: Long? = null,
+        includeCourseGps: Boolean = true
     ) {
         val encoder = FileEncoder(file, Fit.ProtocolVersion.V2_0)
 
@@ -513,7 +516,7 @@ class FitFileExporter(private val context: Context?) {
         writeTimerEvent(encoder, startTimeMs, isStart = true)
 
         // 6. Record messages interleaved with pause/resume events and HRV (in timestamp order)
-        writeRecordsWithEvents(encoder, workoutData, pauseEvents, strydDevFields, hrDevFields, hrSensors, rrIntervals, treadmillDevFields, tymeDevFields, alphaDevFields, alphaSensorIndex)
+        writeRecordsWithEvents(encoder, workoutData, pauseEvents, strydDevFields, hrDevFields, hrSensors, rrIntervals, treadmillDevFields, tymeDevFields, alphaDevFields, alphaSensorIndex, includeCourseGps)
 
         // 7. Timer STOP event at workout end (skip if already paused to avoid duplicate STOP_ALL)
         val endedWhilePaused = pauseEvents.isNotEmpty() &&
@@ -523,7 +526,7 @@ class FitFileExporter(private val context: Context?) {
         }
 
         // 8. Lap messages - one per workout step, or single lap for free runs
-        val numLaps = writeLapMessages(encoder, workoutData, startTimeMs, pauseEvents, executionSteps, flatToOriginalStepIndex, strydDevFields, tymeDevFields, treadmillDevFields)
+        val numLaps = writeLapMessages(encoder, workoutData, startTimeMs, pauseEvents, executionSteps, flatToOriginalStepIndex, strydDevFields, tymeDevFields, treadmillDevFields, includeCourseGps)
 
         // Calculate session timer time (excludes pauses)
         val totalPausedMs = calculatePausedDuration(pauseEvents, startTimeMs, endTimeMs)
@@ -557,7 +560,8 @@ class FitFileExporter(private val context: Context?) {
             strydDevFields = strydDevFields,
             tymeDevFields = tymeDevFields,
             treadmillDevFields = treadmillDevFields,
-            workoutData = workoutData
+            workoutData = workoutData,
+            includeCourseGps = includeCourseGps
         )
 
         // 10. Time in Zone message (HR zone time distribution)
@@ -576,7 +580,12 @@ class FitFileExporter(private val context: Context?) {
         encoder.close()
     }
 
-    private fun applyLapCoursePositions(lap: LapMesg, lapData: List<WorkoutDataPoint>) {
+    private fun applyLapCoursePositions(
+        lap: LapMesg,
+        lapData: List<WorkoutDataPoint>,
+        includeCourseGps: Boolean
+    ) {
+        if (!includeCourseGps) return
         val start = CourseGps.firstFix(lapData) ?: return
         val end = CourseGps.lastFix(lapData) ?: start
         lap.setStartPositionLat(CourseGps.degreesToSemicircles(start.courseLatitude!!))
@@ -585,7 +594,12 @@ class FitFileExporter(private val context: Context?) {
         lap.setEndPositionLong(CourseGps.degreesToSemicircles(end.courseLongitude!!))
     }
 
-    private fun applySessionCoursePositions(session: SessionMesg, workoutData: List<WorkoutDataPoint>) {
+    private fun applySessionCoursePositions(
+        session: SessionMesg,
+        workoutData: List<WorkoutDataPoint>,
+        includeCourseGps: Boolean
+    ) {
+        if (!includeCourseGps) return
         val start = CourseGps.firstFix(workoutData) ?: return
         val end = CourseGps.lastFix(workoutData) ?: start
         session.setStartPositionLat(CourseGps.degreesToSemicircles(start.courseLatitude!!))
@@ -632,7 +646,8 @@ class FitFileExporter(private val context: Context?) {
         treadmillDevFields: TreadmillSpeedDevFields? = null,
         tymeDevFields: TymewearDevFields? = null,
         alphaDevFields: AlphaHrvDevFields? = null,
-        alphaSensorIndex: Int = -1
+        alphaSensorIndex: Int = -1,
+        includeCourseGps: Boolean = true
     ) {
         data class TimestampedItem(
             val timestampMs: Long,
@@ -690,7 +705,7 @@ class FitFileExporter(private val context: Context?) {
                     if (rrIntervals != null) {
                         rrCursor = writeInterleavedHrv(encoder, rrIntervals, rrCursor, item.timestampMs)
                     }
-                    writeRecordMessage(encoder, item.dataPoint!!, strydDevFields, hrDevFields, treadmillDevFields, tymeDevFields, alphaDevFields, alphaSensorIndex)
+                    writeRecordMessage(encoder, item.dataPoint!!, strydDevFields, hrDevFields, treadmillDevFields, tymeDevFields, alphaDevFields, alphaSensorIndex, includeCourseGps)
                 }
                 else -> {
                     val pe = item.pauseEvent!!
@@ -773,7 +788,8 @@ class FitFileExporter(private val context: Context?) {
         flatToOriginalStepIndex: Map<Int, Int> = emptyMap(),
         strydDevFields: StrydDevFields? = null,
         tymeDevFields: TymewearDevFields? = null,
-        treadmillDevFields: TreadmillSpeedDevFields? = null
+        treadmillDevFields: TreadmillSpeedDevFields? = null,
+        includeCourseGps: Boolean = true
     ): Int {
         // Group data points by step index
         // stepIndex == -1 means free run (no structured workout)
@@ -781,7 +797,7 @@ class FitFileExporter(private val context: Context?) {
 
         if (!hasStructuredWorkout) {
             // Free run - write single lap for entire workout
-            writeSingleLap(encoder, workoutData, LapTrigger.SESSION_END, pauseEvents, lapIndex = 0, execStep = null, strydDevFields = strydDevFields, tymeDevFields = tymeDevFields, treadmillDevFields = treadmillDevFields)
+            writeSingleLap(encoder, workoutData, LapTrigger.SESSION_END, pauseEvents, lapIndex = 0, execStep = null, strydDevFields = strydDevFields, tymeDevFields = tymeDevFields, treadmillDevFields = treadmillDevFields, includeCourseGps = includeCourseGps)
             return 1
         }
 
@@ -816,7 +832,7 @@ class FitFileExporter(private val context: Context?) {
             // Lap duration = next_lap_start - this_lap_start (not last_point - first_point + 1)
             val nextLapFirstPoint = if (!isLastLap) lapGroups[index + 1].firstOrNull() else null
 
-            writeSingleLap(encoder, lapData, lapTrigger, pauseEvents, lapIndex = index, wktStepIndex = wktStepIndex, execStep = execStep, nextLapFirstPoint = nextLapFirstPoint, strydDevFields = strydDevFields, tymeDevFields = tymeDevFields, treadmillDevFields = treadmillDevFields)
+            writeSingleLap(encoder, lapData, lapTrigger, pauseEvents, lapIndex = index, wktStepIndex = wktStepIndex, execStep = execStep, nextLapFirstPoint = nextLapFirstPoint, strydDevFields = strydDevFields, tymeDevFields = tymeDevFields, treadmillDevFields = treadmillDevFields, includeCourseGps = includeCourseGps)
         }
 
         return lapGroups.size
@@ -839,7 +855,8 @@ class FitFileExporter(private val context: Context?) {
         nextLapFirstPoint: WorkoutDataPoint? = null,
         strydDevFields: StrydDevFields? = null,
         tymeDevFields: TymewearDevFields? = null,
-        treadmillDevFields: TreadmillSpeedDevFields? = null
+        treadmillDevFields: TreadmillSpeedDevFields? = null,
+        includeCourseGps: Boolean = true
     ) {
         if (lapData.isEmpty()) return
 
@@ -951,7 +968,8 @@ class FitFileExporter(private val context: Context?) {
             avgTymeMinuteVolume = agg.avgTymeMinuteVolume,
             tymeDevFields = tymeDevFields,
             treadmillDevFields = treadmillDevFields,
-            lapData = lapData
+            lapData = lapData,
+            includeCourseGps = includeCourseGps
         )
     }
 
@@ -1531,7 +1549,8 @@ class FitFileExporter(private val context: Context?) {
         treadmillDevFields: TreadmillSpeedDevFields? = null,
         tymeDevFields: TymewearDevFields? = null,
         alphaDevFields: AlphaHrvDevFields? = null,
-        alphaSensorIndex: Int = -1
+        alphaSensorIndex: Int = -1,
+        includeCourseGps: Boolean = true
     ) {
         val record = RecordMesg()
         record.setTimestamp(DateTime(toFitTimestamp(dataPoint.timestampMs)))
@@ -1556,7 +1575,7 @@ class FitFileExporter(private val context: Context?) {
 
         // Course Mode stamps real GPX coordinates and elevation on each sample.
         // Non-course runs keep net treadmill elevation (climb minus descent) as altitude.
-        if (CourseGps.hasFix(dataPoint)) {
+        if (includeCourseGps && CourseGps.hasFix(dataPoint)) {
             record.setPositionLat(CourseGps.degreesToSemicircles(dataPoint.courseLatitude!!))
             record.setPositionLong(CourseGps.degreesToSemicircles(dataPoint.courseLongitude!!))
             val courseEle = dataPoint.courseElevationM
@@ -1723,7 +1742,8 @@ class FitFileExporter(private val context: Context?) {
         avgTymeMinuteVolume: Double = 0.0,
         tymeDevFields: TymewearDevFields? = null,
         treadmillDevFields: TreadmillSpeedDevFields? = null,
-        lapData: List<WorkoutDataPoint> = emptyList()
+        lapData: List<WorkoutDataPoint> = emptyList(),
+        includeCourseGps: Boolean = true
     ) {
         val lap = LapMesg()
         lap.setMessageIndex(messageIndex)
@@ -1773,7 +1793,7 @@ class FitFileExporter(private val context: Context?) {
         lap.setSport(Sport.RUNNING)
         lap.setSubSport(SubSport.TREADMILL)
         lap.setIntensity(intensity)
-        applyLapCoursePositions(lap, lapData)
+        applyLapCoursePositions(lap, lapData, includeCourseGps)
 
         // Link lap to workout step (critical for Garmin/Stryd to recognize structured workouts)
         if (wktStepIndex != null) {
@@ -1829,7 +1849,8 @@ class FitFileExporter(private val context: Context?) {
         strydDevFields: StrydDevFields? = null,
         tymeDevFields: TymewearDevFields? = null,
         treadmillDevFields: TreadmillSpeedDevFields? = null,
-        workoutData: List<WorkoutDataPoint> = emptyList()
+        workoutData: List<WorkoutDataPoint> = emptyList(),
+        includeCourseGps: Boolean = true
     ) {
         val session = SessionMesg()
         session.setTimestamp(DateTime(toFitTimestamp(endTimeMs)))
@@ -1881,7 +1902,7 @@ class FitFileExporter(private val context: Context?) {
 
         session.setSport(Sport.RUNNING)
         session.setSubSport(SubSport.TREADMILL)
-        applySessionCoursePositions(session, workoutData)
+        applySessionCoursePositions(session, workoutData, includeCourseGps)
         session.setFirstLapIndex(0)
         session.setNumLaps(numLaps)
         session.setEvent(Event.SESSION)
