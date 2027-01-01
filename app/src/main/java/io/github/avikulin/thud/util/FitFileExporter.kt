@@ -111,7 +111,14 @@ class FitFileExporter(private val context: Context?) {
          * FIT total_ascent is whole meters. Round so a gain under 1 m is kept,
          * and never write a negative climb.
          */
-        internal fun totalAscentMeters(meters: Double): Int {
+        internal fun totalAscentMeters(meters: Double): Int = wholeElevationMeters(meters)
+
+        /**
+         * FIT total_descent is whole meters, same rounding as total_ascent.
+         */
+        internal fun totalDescentMeters(meters: Double): Int = wholeElevationMeters(meters)
+
+        private fun wholeElevationMeters(meters: Double): Int {
             if (!meters.isFinite()) return 0
             return meters.roundToInt().coerceAtLeast(0)
         }
@@ -265,23 +272,28 @@ class FitFileExporter(private val context: Context?) {
      * Recalculate workout data using Stryd speed when available, falling back to calibrated speed.
      * Recomputes cumulative distance and elevation gain from scratch for consistency.
      */
-    private fun recalculateWithStrydSpeed(data: List<WorkoutDataPoint>): List<WorkoutDataPoint> {
+    internal fun recalculateWithStrydSpeed(data: List<WorkoutDataPoint>): List<WorkoutDataPoint> {
         var cumulativeDistanceKm = 0.0
         var cumulativeElevationM = 0.0
+        var cumulativeDescentM = 0.0
         return data.mapIndexed { i, dp ->
             val effectiveSpeed = if (dp.strydSpeedKph > 0) dp.strydSpeedKph else dp.speedKph
             if (i > 0) {
                 val timeDeltaMs = dp.timestampMs - data[i - 1].timestampMs
                 val distIncrementKm = effectiveSpeed * timeDeltaMs / 3_600_000.0
                 cumulativeDistanceKm += distIncrementKm
-                if (dp.inclinePercent > 0) {
-                    cumulativeElevationM += distIncrementKm * 1000.0 * (dp.inclinePercent / 100.0)
-                }
+                val elevation = ElevationChange.fromDistanceAndIncline(
+                    distanceM = distIncrementKm * 1000.0,
+                    inclinePercent = dp.inclinePercent
+                )
+                cumulativeElevationM += elevation.gainM
+                cumulativeDescentM += elevation.lossM
             }
             dp.copy(
                 speedKph = effectiveSpeed,
                 distanceKm = cumulativeDistanceKm,
-                elevationGainM = cumulativeElevationM
+                elevationGainM = cumulativeElevationM,
+                elevationLossM = cumulativeDescentM
             )
         }
     }
@@ -397,6 +409,7 @@ class FitFileExporter(private val context: Context?) {
         val totalDurationMs = endTimeMs - startTimeMs
         val totalDistanceM = workoutData.last().distanceKm * 1000.0
         val totalAscent = workoutData.last().elevationGainM
+        val totalDescent = workoutData.last().elevationLossM
         // Single-pass aggregation over all data points
         val agg = aggregateData(workoutData)
         val avgHeartRate = agg.avgHR
@@ -529,6 +542,7 @@ class FitFileExporter(private val context: Context?) {
             totalTimerMs = totalTimerMs,
             totalDistanceM = totalDistanceM,
             totalAscent = totalAscent,
+            totalDescent = totalDescent,
             avgHeartRate = avgHeartRate,
             maxHeartRate = maxHeartRate,
             avgSpeed = avgSpeed,
@@ -876,6 +890,9 @@ class FitFileExporter(private val context: Context?) {
         val lapStartElevation = lapData.first().elevationGainM
         val lapEndElevation = lapData.last().elevationGainM
         val lapAscent = (lapEndElevation - lapStartElevation).coerceAtLeast(0.0)
+        val lapStartDescent = lapData.first().elevationLossM
+        val lapEndDescent = lapData.last().elevationLossM
+        val lapDescent = (lapEndDescent - lapStartDescent).coerceAtLeast(0.0)
 
         // Single-pass aggregation over lap data points
         val agg = aggregateData(lapData)
@@ -929,6 +946,7 @@ class FitFileExporter(private val context: Context?) {
             totalTimerMs = lapTimerMs,
             totalDistanceM = lapDistanceM,
             totalAscent = lapAscent,
+            totalDescent = lapDescent,
             avgHeartRate = avgHeartRate,
             maxHeartRate = maxHeartRate,
             avgSpeed = avgSpeed,
@@ -1556,18 +1574,18 @@ class FitFileExporter(private val context: Context?) {
         record.setGrade(dataPoint.inclinePercent.toFloat())
 
         // Course Mode stamps real GPX coordinates and elevation on each sample.
-        // Non-course runs keep cumulative climb as a fake altitude for charts.
+        // Non-course runs keep net treadmill elevation (climb minus descent) as altitude.
         if (includeCourseGps && CourseGps.hasFix(dataPoint)) {
             record.setPositionLat(CourseGps.degreesToSemicircles(dataPoint.courseLatitude!!))
             record.setPositionLong(CourseGps.degreesToSemicircles(dataPoint.courseLongitude!!))
             val courseEle = dataPoint.courseElevationM
             if (courseEle != null && courseEle.isFinite()) {
-                record.setEnhancedAltitude(courseEle.toFloat())
+                setRecordAltitude(record, courseEle)
             } else {
-                record.setEnhancedAltitude(dataPoint.elevationGainM.toFloat())
+                setRecordAltitude(record, treadmillAltitudeM(dataPoint))
             }
         } else {
-            record.setEnhancedAltitude(dataPoint.elevationGainM.toFloat())
+            setRecordAltitude(record, treadmillAltitudeM(dataPoint))
         }
 
         // Running power from foot pod (watts)
@@ -1702,6 +1720,7 @@ class FitFileExporter(private val context: Context?) {
         totalTimerMs: Long,
         totalDistanceM: Double,
         totalAscent: Double,
+        totalDescent: Double = 0.0,
         avgHeartRate: Double,
         maxHeartRate: Double,
         avgSpeed: Double,
@@ -1734,6 +1753,7 @@ class FitFileExporter(private val context: Context?) {
         lap.setTotalTimerTime((totalTimerMs / 1000.0).toFloat())
         lap.setTotalDistance(totalDistanceM.toFloat())
         lap.setTotalAscent(totalAscentMeters(totalAscent))
+        lap.setTotalDescent(totalDescentMeters(totalDescent))
         lap.setAvgGrade(avgGrade.toFloat())
 
         if (avgHeartRate > 0) {
@@ -1811,6 +1831,7 @@ class FitFileExporter(private val context: Context?) {
         totalTimerMs: Long,
         totalDistanceM: Double,
         totalAscent: Double,
+        totalDescent: Double = 0.0,
         avgHeartRate: Double,
         maxHeartRate: Double,
         avgSpeed: Double,
@@ -1838,6 +1859,7 @@ class FitFileExporter(private val context: Context?) {
         session.setTotalTimerTime((totalTimerMs / 1000.0).toFloat())
         session.setTotalDistance(totalDistanceM.toFloat())
         session.setTotalAscent(totalAscentMeters(totalAscent))
+        session.setTotalDescent(totalDescentMeters(totalDescent))
         session.setAvgGrade(avgGrade.toFloat())
 
         if (avgHeartRate > 0) {
@@ -2260,6 +2282,19 @@ class FitFileExporter(private val context: Context?) {
         val agg = DataAggregator()
         for (dp in data) agg.accumulate(dp)
         return agg
+    }
+
+    private fun treadmillAltitudeM(dataPoint: WorkoutDataPoint): Double =
+        ElevationChange.netAltitudeM(dataPoint.elevationGainM, dataPoint.elevationLossM)
+
+    /**
+     * Write both standard altitude fields. enhanced_altitude is the modern field;
+     * altitude is the legacy component Garmin still reads on some charts.
+     */
+    private fun setRecordAltitude(record: RecordMesg, altitudeM: Double) {
+        val altitude = altitudeM.toFloat()
+        record.setEnhancedAltitude(altitude)
+        record.setAltitude(altitude)
     }
 
 }
